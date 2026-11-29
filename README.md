@@ -13,6 +13,8 @@
   <a href="https://lobehub.com/mcp/maxellis-orcaslicer-mcp"><img alt="MCP Badge" src="https://lobehub.com/badge/mcp/maxellis-orcaslicer-mcp"></a>
 </p>
 
+> OrcaSlicer 2.6.0 will have its own MCP server built in, so I'm putting this project in maintenance mode. It'll keep working on 2.5 and I'll fix anything that breaks, but no new features. Once 2.6.0 is out, turn on the built-in one in Preferences > General > AI features and I'll archive this repo. The Klipper tools carry on in [klipper-mcp](https://github.com/MaxEllis/klipper-mcp).
+
 OrcaSlicer MCP connects an AI app on your computer to OrcaSlicer. Tell the assistant your goal in plain words. It finds the settings that matter, explains each one, and shows what they cost before you print. The changes happen in the OrcaSlicer window you already use, and the OrcaSlicer MCP panel beside the 3D view lists each one with a way to undo it.
 
 **1. Tell it your goal**

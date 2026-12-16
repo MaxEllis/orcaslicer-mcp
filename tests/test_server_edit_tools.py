@@ -23,7 +23,7 @@ async def test_cut_object_sends_the_cut(monkeypatch):
     route = respx.post(f"{U}/objects/3/cut").mock(return_value=httpx.Response(200, json={"objects": [4, 5]}))
     out = await srv.cut_object(3, 20.0)
     assert out == {"objects": [4, 5]}
-    assert json.loads(route.calls.last.request.content) == {"height_mm": 20.0, "keep": "both", "place_on_cut": True}
+    assert json.loads(route.calls.last.request.content) == {"height_mm": 20.0, "keep": "both", "flip_lower": False}
 
 
 @respx.mock

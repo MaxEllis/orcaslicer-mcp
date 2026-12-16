@@ -1537,9 +1537,9 @@ async def cut_object(
     keep: Annotated[Literal["both", "upper", "lower"], Field(description=(
         "Which part to keep: 'both' (default) keeps the two parts as separate objects, 'upper' or "
         "'lower' deletes the other part."))] = "both",
-    place_on_cut: Annotated[bool, Field(description=(
-        "Turn the upper part over so it stands on its cut face, as the Cut tool does by default. "
-        "Pass false to leave it as it was."))] = True,
+    flip_lower: Annotated[bool, Field(description=(
+        "Turn the lower part over so it stands on its cut face, which is flat, like the Cut tool's "
+        "'Place on cut' for the lower part. The upper part always stands on its cut face."))] = False,
 ) -> dict:
     """Cut one object in two with a flat, level cut at a height, like the Cut tool with no connectors; use it to split a part too tall for the bed or to print a part in two halves.
 
@@ -1552,7 +1552,7 @@ async def cut_object(
         async with _client() as c:
             if (missing := await _capability_missing(c, "object_cut", _OBJECT_EDIT_NEED)) is not None:
                 return missing
-            return await c.cut_object(object_id, height_mm, keep, place_on_cut)
+            return await c.cut_object(object_id, height_mm, keep, flip_lower)
     except ApiError as e:
         return _m4b_err(e)
 
@@ -3375,7 +3375,7 @@ async def render_plate(view: str = "editor", angle: str = "iso",
                            "positive to the right."))] = None,
                        pitch: Annotated[float | None, Field(ge=-90, le=90, description=(
                            "Tilt the camera up (positive, looking down more) or down by this many degrees."))] = None,
-                       zoom: Annotated[float | None, Field(gt=0, le=20, description=(
+                       zoom: Annotated[float | None, Field(ge=0.05, le=20, description=(
                            "Zoom factor on top of `frame`: 2 is twice as close, 0.5 twice as far."))] = None):
     """Render a picture of the plate: the models before slicing (editor) or the toolpaths after it (preview).
 

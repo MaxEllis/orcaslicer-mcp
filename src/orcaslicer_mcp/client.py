@@ -383,9 +383,9 @@ class OrcaClient:
     async def rename_plate(self, index: int, name: str) -> dict:
         return await self._request("PUT", f"/api/v1/plates/{index}", json={"name": name})
 
-    async def cut_object(self, obj_id: int, height_mm: float, keep: str, place_on_cut: bool) -> dict:
+    async def cut_object(self, obj_id: int, height_mm: float, keep: str, flip_lower: bool) -> dict:
         return await self._request("POST", f"/api/v1/objects/{obj_id}/cut",
-                                   json={"height_mm": height_mm, "keep": keep, "place_on_cut": place_on_cut})
+                                   json={"height_mm": height_mm, "keep": keep, "flip_lower": flip_lower})
 
     async def add_modifier(self, obj_id: int, body: dict) -> dict:
         if body.get("config"):

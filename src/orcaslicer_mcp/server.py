@@ -35,6 +35,7 @@ import hashlib
 import time
 from . import plate_describe as _plate
 from . import verify_slice as _verify
+from . import retraction_load as _retraction
 from . import forecast as _forecast
 from .printer import target as _ptarget
 from .printer import wait as _pwait
@@ -1525,6 +1526,89 @@ async def transform_object(object_id: int, translate: list[float] | None = None,
         return _m4b_err(e)
 
 
+_OBJECT_EDIT_NEED = "the cut and modifier routes"
+
+
+@mcp.tool()
+async def cut_object(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    height_mm: Annotated[float, Field(gt=0, description=(
+        "Where to cut, in mm above the bed, as the object stands now. Must be inside the object's height."))],
+    keep: Annotated[Literal["both", "upper", "lower"], Field(description=(
+        "Which part to keep: 'both' (default) keeps the two parts as separate objects, 'upper' or "
+        "'lower' deletes the other part."))] = "both",
+    place_on_cut: Annotated[bool, Field(description=(
+        "Turn the upper part over so it stands on its cut face, as the Cut tool does by default. "
+        "Pass false to leave it as it was."))] = True,
+) -> dict:
+    """Cut one object in two with a flat, level cut at a height, like the Cut tool with no connectors; use it to split a part too tall for the bed or to print a part in two halves.
+
+    The object is replaced by the parts kept; the reply lists their new ids, so read list_objects
+    again before using any old id. The cut is level with the bed: rotate the object first with
+    transform_object for a slanted cut. Open edges left by the cut are named in `warnings`. Undo
+    with Ctrl+Z in OrcaSlicer, or load the model again. Needs the OrcaSlicer MCP build with the
+    object_cut capability."""
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "object_cut", _OBJECT_EDIT_NEED)) is not None:
+                return missing
+            return await c.cut_object(object_id, height_mm, keep, place_on_cut)
+    except ApiError as e:
+        return _m4b_err(e)
+
+
+@mcp.tool()
+async def add_modifier(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    shape: Annotated[Literal["box", "cylinder", "sphere"], Field(description="The modifier's shape.")],
+    size_mm: Annotated[list[float], Field(min_length=3, max_length=3, description=(
+        "[x, y, z] size in mm. For a cylinder, x is its diameter and z its height (y is ignored); "
+        "for a sphere, x is its diameter."))],
+    settings: Annotated[dict, Field(description=(
+        "The settings inside the modifier, as set_object_config takes them, e.g. "
+        "{\"sparse_infill_density\": \"40%\", \"wall_loops\": 4}."))],
+    center_mm: Annotated[list[float] | None, Field(min_length=3, max_length=3, description=(
+        "[x, y, z] of the modifier's centre in plate mm (z above the bed). Default: the centre of "
+        "the object."))] = None,
+    name: Annotated[str | None, Field(description="A name for it in the object list.")] = None,
+) -> dict:
+    """Put a modifier (a box, cylinder or sphere) on an object, with its own settings for the part of the object inside it; use it for denser infill around a screw hole or more walls in one region.
+
+    A modifier is not printed. Only the settings change where it overlaps the object, as a
+    modifier added from the object list's right-click menu. The settings go through the same
+    checks as set_object_config. The reply gives the modifier's index for remove_modifier.
+    list_objects lists each object's modifiers. Needs the OrcaSlicer MCP build with the
+    modifiers capability."""
+    body: dict = {"shape": shape, "size_mm": size_mm, "config": settings}
+    if center_mm is not None:
+        body["center_mm"] = center_mm
+    if name:
+        body["name"] = name
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "modifiers", _OBJECT_EDIT_NEED)) is not None:
+                return missing
+            return await c.add_modifier(object_id, body)
+    except ApiError as e:
+        return _m4c_err(e)
+
+
+@mcp.tool()
+async def remove_modifier(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    index: Annotated[int, Field(ge=0, description=(
+        "The modifier's index on that object, from add_modifier's reply or list_objects."))],
+) -> dict:
+    """Remove one modifier from an object; the object itself stays. Needs the OrcaSlicer MCP build with the modifiers capability."""
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "modifiers", _OBJECT_EDIT_NEED)) is not None:
+                return missing
+            return await c.remove_modifier(object_id, index)
+    except ApiError as e:
+        return _m4b_err(e)
+
+
 @mcp.tool()
 async def arrange_plate() -> dict:
     """Let OrcaSlicer pack every object on the unlocked plates (Arrange all); use transform_object to move just one.
@@ -1927,6 +2011,25 @@ async def delete_plate(
 
 
 @mcp.tool()
+async def rename_plate(
+    index: Annotated[int, Field(description="0-based plate index from list_plates.")],
+    name: Annotated[str, Field(max_length=100, description=(
+        "The plate's new name, shown above it in the window and saved with the project. An empty "
+        "string clears it."))],
+) -> dict:
+    """Name a plate, as double-clicking its name in the window does, so a project with several plates says what each one holds.
+
+    Needs the OrcaSlicer MCP build with the plate_name capability."""
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "plate_name", "the plate name route")) is not None:
+                return missing
+            return await c.rename_plate(index, name)
+    except ApiError as e:
+        return _plates_err(e)
+
+
+@mcp.tool()
 async def move_object_to_plate(
     object_id: Annotated[int, Field(description=(
         "Integer id of the object, from the 'id' field of list_objects."))],
@@ -2080,6 +2183,58 @@ async def new_project(
     try:
         async with _client() as c:
             return await c.new_project(if_unsaved, name)
+    except ApiError as e:
+        return _project_err(e)
+
+
+# What each calibration test takes, as OrcaSlicer's Calibration menu dialogs ask for it.
+_CALIBRATIONS = {
+    "temperature_tower": "start and end in degrees C (end lower), step 5 by default",
+    "flow_rate": "pass 1 or 2",
+    "pressure_advance": "method tower, line or pattern; start, end and step",
+    "max_volumetric_speed": "start and end in mm3/s, step",
+    "retraction": "start and end in mm, step",
+    "vfa": "start and end in mm/s, step",
+}
+
+
+@mcp.tool()
+async def run_calibration(
+    test: Annotated[Literal["temperature_tower", "flow_rate", "pressure_advance", "max_volumetric_speed",
+                            "retraction", "vfa"], Field(description=(
+        "The test from OrcaSlicer's Calibration menu."))],
+    start: Annotated[float | None, Field(description="First value of the range; not for flow_rate.")] = None,
+    end: Annotated[float | None, Field(description="Last value of the range; not for flow_rate.")] = None,
+    step: Annotated[float | None, Field(description="Step between values; not for flow_rate.")] = None,
+    method: Annotated[Literal["tower", "line", "pattern"] | None, Field(description=(
+        "pressure_advance only: the test shape. Default tower."))] = None,
+    flow_pass: Annotated[Literal[1, 2] | None, Field(description=(
+        "flow_rate only: pass 1 (coarse) or pass 2 (fine, after setting pass 1's best value)."))] = None,
+    if_unsaved: Annotated[Literal["save", "discard", "fail"], Field(description=(
+        "A test starts a new project. What to do when the current one has unsaved changes: 'fail' "
+        "(default) refuses, 'save' writes it to its own path first, 'discard' throws the changes away."))] = "fail",
+) -> dict:
+    """Set up one of OrcaSlicer's calibration tests on a new plate, as the Calibration menu does, ready to slice and print.
+
+    The test model replaces the project, with the printer and filament selected now. Slice and
+    print it, then read the best value off the print, as OrcaSlicer's calibration guide says, and
+    set it with set_config or edit_preset. What each test takes: temperature_tower (start and end
+    in C, end lower), flow_rate (flow_pass), pressure_advance (method, start, end, step),
+    max_volumetric_speed (mm3/s), retraction (mm), vfa (mm/s). Values are checked as the
+    menu's dialog checks them. Needs the OrcaSlicer MCP build with the calibration capability."""
+    body: dict = {"test": test, "if_unsaved": if_unsaved}
+    for k, v in (("start", start), ("end", end), ("step", step), ("method", method), ("pass", flow_pass)):
+        if v is not None:
+            body[k] = v
+    if test == "flow_rate" and flow_pass is None:
+        return {"error": "missing_argument", "detail": "flow_rate needs flow_pass 1 or 2."}
+    if test != "flow_rate" and (start is None or end is None):
+        return {"error": "missing_argument", "detail": f"{test} needs {_CALIBRATIONS[test]}."}
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "calibration", "the calibration route")) is not None:
+                return missing
+            return await c.calibration(body)
     except ApiError as e:
         return _project_err(e)
 
@@ -2792,6 +2947,60 @@ async def get_preset_config(type: str, name: str) -> dict:
         return _m4a_err(e)
 
 
+_LAYER_GCODE_NEED = "the per-layer G-code routes"
+
+
+@mcp.tool()
+async def get_layer_gcode() -> dict:
+    """List what the current plate does at given heights: pauses, filament changes and custom G-code, as the preview's layer slider shows them.
+
+    Each item has z_mm (the top of the layer it runs after), type and, by type, filament
+    (1-based) or gcode. Read-only. Needs the OrcaSlicer MCP build with the layer_gcode
+    capability."""
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "layer_gcode", _LAYER_GCODE_NEED)) is not None:
+                return missing
+            return await c.get_layer_gcode()
+    except ApiError as e:
+        return _m4b_err(e)
+
+
+@mcp.tool()
+async def set_layer_gcode(
+    items: Annotated[list[dict], Field(description=(
+        "The whole list for the current plate; it replaces what is there, and [] clears it. Each "
+        "item: {\"z_mm\": 4.2, \"type\": \"pause\"}, {\"z_mm\": 10, \"type\": \"color_change\", "
+        "\"filament\": 2}, {\"z_mm\": 12, \"type\": \"tool_change\", \"filament\": 1} or "
+        "{\"z_mm\": 6, \"type\": \"custom\", \"gcode\": \"M117 Insert magnets\"}. z_mm is the top of "
+        "the layer to run it after; it moves to the nearest layer top when sliced."))],
+) -> dict:
+    """Set what the current plate does at given heights: a pause to insert magnets or nuts, a filament change for a colour band, or custom G-code, as the preview's layer slider does.
+
+    get_layer_gcode reads the list first; send the whole list back with your change. A pause uses
+    the printer profile's pause G-code (machine_pause_gcode), so check the printer has one. New
+    custom G-code is refused unless Preferences > Remote API > 'Allow script, G-code and
+    connection edits' is ticked, as for a *_gcode setting. The plate's slice result is cleared:
+    slice again. Needs the OrcaSlicer MCP build with the
+    layer_gcode capability."""
+    for it in items:
+        if not isinstance(it, dict) or not isinstance(it.get("z_mm"), (int, float)) or it.get("type") not in (
+                "pause", "color_change", "tool_change", "custom"):
+            return {"error": "invalid_item", "item": it,
+                    "detail": "Each item needs a number z_mm and a type: pause, color_change, tool_change or custom."}
+        if it["type"] in ("color_change", "tool_change") and not isinstance(it.get("filament"), int):
+            return {"error": "invalid_item", "item": it, "detail": f"A {it['type']} needs filament, 1-based."}
+        if it["type"] == "custom" and not str(it.get("gcode") or "").strip():
+            return {"error": "invalid_item", "item": it, "detail": "A custom item needs gcode."}
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "layer_gcode", _LAYER_GCODE_NEED)) is not None:
+                return missing
+            return await c.put_layer_gcode(items)
+    except ApiError as e:
+        return _m4b_err(e)
+
+
 @mcp.tool()
 async def delete_preset(type: str, name: str) -> dict:
     """Delete one of the user's presets (never a system preset or the selected one).
@@ -2945,6 +3154,12 @@ async def describe_plate() -> dict:
     (layer height, walls, infill, temperatures, speeds, supports, bed type, print sequence, spiral
     vase and every setting with an unsaved edit); any `differ` entry names what the slice used
     instead. Tell the user before printing when it lists differences.
+
+    `retraction_load` counts, per filament, the retractions, the length retracted against the
+    length printed, and the share of retractions that came before the last one's filament was
+    pushed back out. Its `warnings` name a filament that tiny islands make pass back and forth
+    through the extruder gears, which chews it and can stop a feeder unloading it. Tell the user
+    before printing when it has any.
     """
     live = modified = None
     try:
@@ -2973,6 +3188,7 @@ async def describe_plate() -> dict:
         t0 = time.perf_counter()
         parsed = await asyncio.to_thread(_plate.parse_gcode, text)
         out = _plate.describe(parsed, objs)
+        out["retraction_load"] = await asyncio.to_thread(_retraction.analyse, text)
         out["parse_seconds"] = round(time.perf_counter() - t0, 2)
     except Exception as e:
         return {"error": "parse_failed", "detail": str(e)[:200]}
@@ -3153,7 +3369,14 @@ async def recall_prints(model_name: str | None = None, limit: int = 5) -> dict:
 @mcp.tool()
 async def render_plate(view: str = "editor", angle: str = "iso",
                        width: int = 800, height: int = 600,
-                       frame: str | None = None):
+                       frame: str | None = None,
+                       yaw: Annotated[float | None, Field(ge=-360, le=360, description=(
+                           "Turn the camera around the plate by this many degrees from `angle`, "
+                           "positive to the right."))] = None,
+                       pitch: Annotated[float | None, Field(ge=-90, le=90, description=(
+                           "Tilt the camera up (positive, looking down more) or down by this many degrees."))] = None,
+                       zoom: Annotated[float | None, Field(gt=0, le=20, description=(
+                           "Zoom factor on top of `frame`: 2 is twice as close, 0.5 twice as far."))] = None):
     """Render a picture of the plate: the models before slicing (editor) or the toolpaths after it (preview).
 
     view="editor": the models on the bed BEFORE slicing - use to check
@@ -3166,11 +3389,17 @@ async def render_plate(view: str = "editor", angle: str = "iso",
     "object" zooms in on the model/toolpaths (detail). Defaults to "plate" for
     the editor view and "object" for the preview view; pass it explicitly when
     a side view of a small part would otherwise be a speck on a big bed.
+    yaw, pitch, zoom: look from any side or closer at a detail, starting from `angle` and
+    `frame`; they need the OrcaSlicer MCP build with the render_camera capability.
     """
+    camera = {k: v for k, v in (("yaw", yaw), ("pitch", pitch), ("zoom", zoom)) if v is not None}
     try:
         async with _client() as c:
+            if camera and (missing := await _capability_missing(c, "render_camera", "the free render camera",
+                                                                 "render_plate:camera")) is not None:
+                return missing
             png = await c.get_plate_render(view=view, angle=angle,
-                                           width=width, height=height, frame=frame)
+                                           width=width, height=height, frame=frame, camera=camera)
             return Image(data=png, format="png")
     except Conflict:
         if await _plate_is_empty():
@@ -3435,6 +3664,13 @@ _TOOL_ANNOTATIONS: dict[str, tuple[str, bool, bool]] = {
     "set_object_config": ("Set per-object config", False, False),
     "duplicate_object": ("Duplicate object", False, False),
     "transform_object": ("Transform object", False, False),
+    "cut_object": ("Cut object in two", False, True),
+    "add_modifier": ("Add modifier", False, False),
+    "remove_modifier": ("Remove modifier", False, True),
+    "rename_plate": ("Rename plate", False, False),
+    "get_layer_gcode": ("Get per-layer pauses and changes", True, False),
+    "set_layer_gcode": ("Set per-layer pauses and changes", False, False),
+    "run_calibration": ("Set up a calibration test (replaces the open session)", False, True),
     "arrange_plate": ("Arrange plate", False, False),
     "add_plate": ("Add plate", False, False),
     "select_plate": ("Select plate", False, False),

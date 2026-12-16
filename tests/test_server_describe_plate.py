@@ -34,6 +34,8 @@ async def test_describe_plate_on_cube_and_cache_hit(monkeypatch):
     assert o["seam"]["dominant"] == "+Y" and o["support"]["present"] is False
     assert out["summary"].startswith("cube.stl lies flat")
     assert isinstance(out["parse_seconds"], float) and out["cached"] is False
+    (f,) = out["retraction_load"]["filaments"]
+    assert f["filament"] == 1 and f["retractions"] > 0 and out["retraction_load"]["warnings"] == []
     again = await srv.describe_plate()
     assert again["cached"] is True and again["objects"] == out["objects"]
     assert gcode.call_count == 2          # the G-code is still fetched (that is how we know the slice is unchanged)

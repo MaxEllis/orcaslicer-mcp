@@ -3371,8 +3371,8 @@ async def render_plate(view: str = "editor", angle: str = "iso",
                        width: int = 800, height: int = 600,
                        frame: str | None = None,
                        yaw: Annotated[float | None, Field(ge=-360, le=360, description=(
-                           "Turn the camera around the plate by this many degrees from `angle`, "
-                           "positive to the right."))] = None,
+                           "Move the camera around the plate by this many degrees from `angle`; "
+                           "positive moves it to the right, so you see more of the plate's right side."))] = None,
                        pitch: Annotated[float | None, Field(ge=-90, le=90, description=(
                            "Tilt the camera up (positive, looking down more) or down by this many degrees."))] = None,
                        zoom: Annotated[float | None, Field(ge=0.05, le=20, description=(

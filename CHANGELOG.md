@@ -12,7 +12,7 @@ The new tools need the OrcaSlicer MCP build v2.5.4-mcp.23 or later. On an older 
 - `cut_object` cuts an object in two with a level cut at a height, and can keep one part or both.
 - `add_modifier` puts a box, cylinder or sphere modifier with its own settings on an object. Its settings pass the same checks as `set_object_config`. `remove_modifier` takes one off.
 - `rename_plate` names a plate.
-- `get_layer_gcode` and `set_layer_gcode` read and set what a plate does at a height: a pause, a filament change, a tool change or custom G-code. New custom G-code needs Preferences > Remote API > "Allow script, G-code and connection edits", as a `*_gcode` setting does.
+- `get_layer_gcode` and `set_layer_gcode` read and set what a plate does at a height: a pause, a filament change, a tool change or custom G-code. New custom G-code needs Preferences > Remote API > "Allow script, G-code and connection edits", as a `*_gcode` setting does. OrcaSlicer leaves these out when it prints one object at a time, and `set_layer_gcode` warns when that is set.
 - `run_calibration` sets up one of OrcaSlicer's calibration tests on a new plate: temperature tower, flow rate, pressure advance, max volumetric speed, retraction or VFA.
 - `render_plate` takes `yaw`, `pitch` and `zoom`, to look at the plate from any side or closer.
 - `describe_plate` has `retraction_load`. For each filament it counts the retractions, the length pulled back against the length printed, and how many retractions come before the last one's filament was pushed back out. It warns when tiny islands make a filament pass back and forth through the extruder gears, which can chew it and stop a feeder unloading it. This works on any build and on the plugin.

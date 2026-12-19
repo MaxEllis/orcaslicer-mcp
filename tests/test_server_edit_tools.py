@@ -15,6 +15,7 @@ def _env(m, caps=CAPS, backend="build", sensitive_ok=False):
         "backend": backend, "capabilities": list(caps), "sensitive_keys_allowed": sensitive_ok,
         "presets": {"printer": "p", "print": "p", "filaments": ["f"]}}))
     respx.post(f"{U}/activity/note").mock(return_value=httpx.Response(200, json={}))
+    respx.get(f"{U}/config").mock(return_value=httpx.Response(200, json={"config": {"print_sequence": "by layer"}}))
 
 
 @respx.mock
@@ -121,3 +122,13 @@ async def test_render_camera_params_reach_the_route(monkeypatch):
     await srv.render_plate(yaw=30, pitch=-10, zoom=2)
     p = route.calls.last.request.url.params
     assert (p["yaw"], p["pitch"], p["zoom"]) == ("30", "-10", "2")
+
+
+@respx.mock
+async def test_set_layer_gcode_warns_when_printing_by_object(monkeypatch):
+    _env(monkeypatch)
+    respx.get(f"{U}/config").mock(return_value=httpx.Response(200, json={"config": {"print_sequence": "by object"}}))
+    respx.put(f"{U}/plate/layer_gcode").mock(return_value=httpx.Response(200, json={"items": []}))
+    out = await srv.set_layer_gcode([{"z_mm": 4.2, "type": "pause"}])
+    assert "by object" in out["warnings"][0]
+    assert "warnings" not in await srv.set_layer_gcode([])

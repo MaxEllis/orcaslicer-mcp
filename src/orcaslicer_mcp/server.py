@@ -2981,7 +2981,8 @@ async def set_layer_gcode(
     the printer profile's pause G-code (machine_pause_gcode), so check the printer has one. New
     custom G-code is refused unless Preferences > Remote API > 'Allow script, G-code and
     connection edits' is ticked, as for a *_gcode setting. The plate's slice result is cleared:
-    slice again. Needs the OrcaSlicer MCP build with the
+    slice again. Printing one object at a time (print_sequence 'by object') leaves these items
+    out of the G-code; the reply warns when that's set. Needs the OrcaSlicer MCP build with the
     layer_gcode capability."""
     for it in items:
         if not isinstance(it, dict) or not isinstance(it.get("z_mm"), (int, float)) or it.get("type") not in (
@@ -2996,7 +2997,12 @@ async def set_layer_gcode(
         async with _client() as c:
             if (missing := await _capability_missing(c, "layer_gcode", _LAYER_GCODE_NEED)) is not None:
                 return missing
-            return await c.put_layer_gcode(items)
+            out = await c.put_layer_gcode(items)
+            # OrcaSlicer leaves layer G-code out when it prints one object at a time.
+            if items and (await c.get_config(["print_sequence"])).get("print_sequence") == "by object":
+                out["warnings"] = ["print_sequence is 'by object', so OrcaSlicer leaves these items out of the "
+                                   "G-code. Set print_sequence to 'by layer' for them to run."]
+            return out
     except ApiError as e:
         return _m4b_err(e)
 

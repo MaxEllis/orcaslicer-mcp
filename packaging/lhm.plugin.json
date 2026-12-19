@@ -130,6 +130,18 @@
       "description": "Move, rotate or scale one object by id; use move_object_to_plate to change its plate, or arrange_plate to tidy the whole plate."
     },
     {
+      "name": "cut_object",
+      "description": "Cut one object in two with a flat, level cut at a height, like the Cut tool with no connectors; use it to split a part too tall for the bed or to print a part in two halves."
+    },
+    {
+      "name": "add_modifier",
+      "description": "Put a modifier (a box, cylinder or sphere) on an object, with its own settings for the part of the object inside it; use it for denser infill around a screw hole or more walls in one region."
+    },
+    {
+      "name": "remove_modifier",
+      "description": "Remove one modifier from an object; the object itself stays. Needs the OrcaSlicer MCP build with the modifiers capability."
+    },
+    {
       "name": "arrange_plate",
       "description": "Let OrcaSlicer pack every object on the unlocked plates (Arrange all); use transform_object to move just one."
     },
@@ -174,6 +186,10 @@
       "description": "Delete a plate; the objects on it are parked beside the bed, not deleted."
     },
     {
+      "name": "rename_plate",
+      "description": "Name a plate, as double-clicking its name in the window does, so a project with several plates says what each one holds."
+    },
+    {
       "name": "move_object_to_plate",
       "description": "Move an object onto another plate by its index; simpler than transform_object for changing plates."
     },
@@ -196,6 +212,10 @@
     {
       "name": "new_project",
       "description": "Start a new, empty project (File > New Project) without a dialog."
+    },
+    {
+      "name": "run_calibration",
+      "description": "Set up one of OrcaSlicer's calibration tests on a new plate, as the Calibration menu does, ready to slice and print."
     },
     {
       "name": "list_recent_projects",
@@ -292,6 +312,14 @@
     {
       "name": "get_preset_config",
       "description": "Read every setting of a named preset without selecting it; get_config reads the live settings."
+    },
+    {
+      "name": "get_layer_gcode",
+      "description": "List what the current plate does at given heights: pauses, filament changes and custom G-code, as the preview's layer slider shows them."
+    },
+    {
+      "name": "set_layer_gcode",
+      "description": "Set what the current plate does at given heights: a pause to insert magnets or nuts, a filament change for a colour band, or custom G-code, as the preview's layer slider does."
     },
     {
       "name": "delete_preset",

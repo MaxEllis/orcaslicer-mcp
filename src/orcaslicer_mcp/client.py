@@ -332,12 +332,16 @@ class OrcaClient:
         if changed:
             await self._judge_keys(changed)
 
-    async def set_object_config(self, obj_id: int, changes: dict) -> dict:
+    async def _check_object_changes(self, changes: dict) -> None:
+        """The checks every per-object or per-part setting write goes through."""
         check_placeholders(changes)
         await self._check_ranges(changes, self._live_values)
         hits = sensitive_keys(changes or {})
         if hits:
             await self._judge_keys(hits)
+
+    async def set_object_config(self, obj_id: int, changes: dict) -> dict:
+        await self._check_object_changes(changes)
         return await self._request("PUT", f"/api/v1/objects/{obj_id}/config", json=changes)
 
     async def transform_object(self, obj_id: int, translate=None, rotate=None, scale=None) -> dict:
@@ -375,6 +379,39 @@ class OrcaClient:
     async def set_object_plate(self, obj_id: int, plate: int, instance: int = 0) -> dict:
         return await self._request("POST", f"/api/v1/objects/{obj_id}/plate",
                                    json={"plate": plate, "instance": instance})
+
+    async def rename_plate(self, index: int, name: str) -> dict:
+        return await self._request("PUT", f"/api/v1/plates/{index}", json={"name": name})
+
+    async def cut_object(self, obj_id: int, height_mm: float, keep: str, flip_lower: bool) -> dict:
+        return await self._request("POST", f"/api/v1/objects/{obj_id}/cut",
+                                   json={"height_mm": height_mm, "keep": keep, "flip_lower": flip_lower})
+
+    async def add_modifier(self, obj_id: int, body: dict) -> dict:
+        if body.get("config"):
+            await self._check_object_changes(body["config"])
+        return await self._request("POST", f"/api/v1/objects/{obj_id}/modifiers", json=body)
+
+    async def remove_modifier(self, obj_id: int, index: int) -> dict:
+        return await self._request("DELETE", f"/api/v1/objects/{obj_id}/modifiers/{index}")
+
+    async def get_layer_gcode(self) -> dict:
+        return await self._request("GET", "/api/v1/plate/layer_gcode")
+
+    async def put_layer_gcode(self, items: list[dict]) -> dict:
+        """Custom G-code runs on the printer, so new custom text passes the same Preferences box as a
+        *_gcode setting (see _judge_keys). Sending back a custom item already on the plate is allowed."""
+        check_placeholders({f"items[{i}].gcode": it.get("gcode") for i, it in enumerate(items)})
+        new = {it.get("gcode") for it in items if it.get("type") == "custom"}
+        if new:
+            have = {it.get("gcode") for it in (await self.get_layer_gcode()).get("items") or []
+                    if it.get("type") == "custom"}
+            if new - have:
+                await self._judge_keys(["layer_gcode"])
+        return await self._request("PUT", "/api/v1/plate/layer_gcode", json={"items": items})
+
+    async def calibration(self, body: dict) -> dict:
+        return await self._request("POST", "/api/v1/calibration", json=body)
 
     # Printer slots (CANVAS), fork v2.4.2-mcp.14 and later.
     def _slot_timeout(self) -> float:
@@ -549,11 +586,12 @@ class OrcaClient:
 
     async def get_plate_render(self, view: str = "editor", angle: str = "iso",
                                width: int = 800, height: int = 600,
-                               frame: str | None = None) -> bytes:
-        params: dict[str, str | int] = {
+                               frame: str | None = None, camera: dict | None = None) -> bytes:
+        params: dict[str, str | int | float] = {
             "view": view, "angle": angle, "width": width, "height": height}
         if frame is not None:
             params["frame"] = frame
+        params.update(camera or {})
         mark_reached()
         return (await self._send("GET", "/api/v1/plate/render", params=params)).content
 

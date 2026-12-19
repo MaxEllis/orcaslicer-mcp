@@ -56,10 +56,15 @@ OrcaSlicer MCP panel, where the user can revert it.
   part stands on the bed, overhangs, supports, seams, from the G-code). Relay `describe_plate`'s `summary`
   before proposing orientation or support changes. If its `settings_check.differ` lists settings, the slice
   used other values than those set now (often a plate's own bed type, print sequence or spiral vase): tell
-  the user before printing.
+  the user before printing. If `retraction_load.warnings` has any, tell the user which filament and why
+  before printing.
 - `compare_slices` slices up to 8 variants of the current plate and restores the settings afterwards; relay
   its `headline` and table. It names a winner only when one option beats the others on every measure.
-- `render_plate` (build) shows the plate or the toolpaths as a picture when the user wants to see it.
+- `render_plate` (build) shows the plate or the toolpaths as a picture when the user wants to see it. `yaw`,
+  `pitch` and `zoom` look at a detail from another side.
+- Newer builds can cut an object (`cut_object`), add a modifier with its own settings (`add_modifier`), add
+  a pause or filament change at a height (`set_layer_gcode`, after `get_layer_gcode`) and set up a
+  calibration test (`run_calibration`, which replaces the project). An older build says it can't.
 
 ## Printers and past prints
 

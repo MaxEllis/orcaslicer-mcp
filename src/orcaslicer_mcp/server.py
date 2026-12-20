@@ -1055,12 +1055,15 @@ async def get_slice_status() -> dict:
 
 @mcp.tool()
 async def get_slice_warnings() -> dict:
-    """Read only the warnings and errors of the last slice and whether it still holds; the quick check that a fix cleared a warning.
+    """Read the warnings and errors of the current plate's slice, whether it still holds, and the warnings OrcaSlicer's window shows; the quick check that a fix cleared a warning.
 
-    NOTE: only as complete as the API exposes. On the current fork build this may report
-    valid with an empty warnings list even when the GUI shows a plate-boundary toast -
-    the fork must populate the plater warning list (tracked as the fork batch). Once it
-    does, this reports the real warnings with no change here."""
+    `warnings` are the slice's: each has a `code`, such as GCODE_PATH_CONFLICT (two objects'
+    paths cross, so the nozzle may hit a part), TOOLPATH_OUTSIDE, TOOLPATH_TOO_HIGH,
+    SLICING_WARNING (floating regions, empty layers) or VALIDATE_WARNING (objects too close,
+    a speed over the printer's limit), and `objects` when it names them. `notices` (OrcaSlicer
+    MCP builds after v2.5.4-mcp.23) are the warning and error notifications the window has up
+    now, including the Prepare tab's plate checks (an object over the plate edge, filament
+    that doesn't suit the bed or nozzle); a notification the user closed is not listed."""
     try:
         async with _client() as c:
             st = await c.slice_status()
@@ -1069,6 +1072,8 @@ async def get_slice_warnings() -> dict:
         out = {"state": s["state"], "valid": status.get("slice_result_valid"),
                "warnings": s["warnings"], "errors": st.get("errors", []),
                "message": s["message"]}
+        if "notices" in status:
+            out["notices"] = status["notices"]
         if s.get("out_of_date"):
             out["out_of_date"], out["note"] = True, s["note"]
         if status.get("backend") == "plugin":

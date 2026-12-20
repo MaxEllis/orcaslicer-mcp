@@ -83,7 +83,7 @@
     },
     {
       "name": "get_slice_warnings",
-      "description": "Read only the warnings and errors of the last slice and whether it still holds; the quick check that a fix cleared a warning."
+      "description": "Read the warnings and errors of the current plate's slice, whether it still holds, and the warnings OrcaSlicer's window shows; the quick check that a fix cleared a warning."
     },
     {
       "name": "get_slice_breakdown",

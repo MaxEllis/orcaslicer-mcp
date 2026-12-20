@@ -36,6 +36,24 @@ async def test_get_slice_warnings_empty_when_absent(monkeypatch):
     out = await srv.get_slice_warnings()
     assert out["warnings"] == []
     assert out["valid"] is True
+    assert "notices" not in out  # builds before the notices field: nothing invented
+
+
+@respx.mock
+async def test_get_slice_warnings_passes_conflict_and_window_notices(monkeypatch):
+    _env(monkeypatch)
+    conflict = {"level": 3, "code": "GCODE_PATH_CONFLICT", "objects": ["b.stl", "a.stl"], "z_mm": 37.4,
+                "message": "G-code paths of b.stl and a.stl conflict at Z = 37.40 mm. Move the objects farther apart."}
+    notice = {"level": "warning", "text": "An object is laid over the plate boundaries."}
+    respx.get(url__regex=r"http://x:13130/api/v1/slice/status.*").mock(
+        return_value=httpx.Response(200, json={"state": "done", "valid": True, "warnings": [conflict]}))
+    respx.get(url__regex=r"http://x:13130/api/v1/status.*").mock(
+        return_value=httpx.Response(200, json={"slice_result_valid": True, "notices": [notice]}))
+    out = await srv.get_slice_warnings()
+    w = out["warnings"][0]
+    assert w["code"] == "GCODE_PATH_CONFLICT" and w["objects"] == ["b.stl", "a.stl"]
+    assert w["text"] == conflict["message"] and w["severity"] == "warning"
+    assert out["notices"] == [notice]
 
 
 # ---- B3: diagnose_plate ---------------------------------------------------

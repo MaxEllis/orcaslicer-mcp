@@ -1061,7 +1061,7 @@ async def get_slice_warnings() -> dict:
     paths cross, so the nozzle may hit a part), TOOLPATH_OUTSIDE, TOOLPATH_TOO_HIGH,
     SLICING_WARNING (floating regions, empty layers) or VALIDATE_WARNING (objects too close,
     a speed over the printer's limit), and `objects` when it names them. `notices` (OrcaSlicer
-    MCP builds after v2.5.4-mcp.23) are the warning and error notifications the window has up
+    MCP v2.5.4-mcp.24 and later) are the warning and error notifications the window has up
     now, including the Prepare tab's plate checks (an object over the plate edge, filament
     that doesn't suit the bed or nozzle); a notification the user closed is not listed."""
     try:

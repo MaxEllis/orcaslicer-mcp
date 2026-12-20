@@ -7,8 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.1.31] - 2026-12-20
+The new warnings need the OrcaSlicer MCP build v2.5.4-mcp.24 or later. On an older build the tools work as before.
+
 ### Added
-- `get_slice_warnings` lists `notices`, the warning and error notifications OrcaSlicer's window has up, such as an object over the plate edge or filament that doesn't suit the bed. Needs an OrcaSlicer MCP build after v2.5.4-mcp.23.
+- `get_slice_warnings` lists `notices`, the warning and error notifications OrcaSlicer's window has up, such as an object over the plate edge or filament that doesn't suit the bed. Needs v2.5.4-mcp.24.
 - On those builds the slice warnings also hold OrcaSlicer's slicing warnings (floating regions, empty layers), its pre-slice checks (objects too close, a speed over the printer's limit) and paths above the max print height, and they follow a plate switch made in the window.
 
 ## [0.1.30] - 2026-12-19

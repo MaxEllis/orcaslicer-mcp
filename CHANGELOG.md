@@ -7,9 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Added
+## [0.1.32] - 2026-12-21
+The new tools need the OrcaSlicer MCP build v2.5.4-mcp.25 or later. On an older build or the plugin they say so and change nothing.
 
+### Added
+- Tools for the features OrcaSlicer 2.5 added: `object_tool` (lay flat, drop, repair, reload from disk, fill bed), `mesh_boolean`, `add_part`, `remove_part`, `add_primitive`, `align_objects`, `set_plate_settings` (a plate's own bed type, print sequence, spiral vase and first-layer filament order), `order_objects`, `add_filament`, `add_mixed_filament`, `remove_filament`, `paint_object` (supports, seams, colour, fuzzy skin), `texture_object` (texture displacement) and `publish_project` (Publish 3MF).
 - `list_plugins`, `set_plugin_config` and `run_plugin`: the assistant finds the plugins installed in OrcaSlicer, reads and changes their options, and runs script plugins, with a restore point before each run. They work with any plugin, without knowing it in advance. Needs the OrcaSlicer MCP build with the `plugins` capability.
+
+### Changed
+- `render_plate` takes `xray`, `section_axis` with `section_mm`, and `belt` on a belt printer.
+- `list_objects` lists each object's parts and centre of mass.
+- `load_model` loads a textured model as geometry only instead of waiting on OrcaSlicer's texture dialog.
 
 ## [0.1.31] - 2026-12-20
 The new warnings need the OrcaSlicer MCP build v2.5.4-mcp.24 or later. On an older build the tools work as before.

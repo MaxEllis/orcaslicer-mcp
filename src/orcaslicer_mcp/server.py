@@ -2364,6 +2364,34 @@ async def get_job_status() -> dict:
 _PLUGINS_NEED = "the plugin routes"
 
 
+_CAPABILITY_USE = {
+    "slicing-pipeline": "it runs by itself during each slice once a process preset turns it on (Others > Slicing "
+                        "Pipeline Plugin), which only the user can do; then slice to use it",
+    "pages": "it is a tab in OrcaSlicer's main window, for the user to open",
+    "printer-connection": "it connects OrcaSlicer to a printer and works in OrcaSlicer's own window",
+}
+
+
+async def _not_a_script(c, plugin: str, capability: str) -> dict | None:
+    """run_plugin named a capability that isn't a script: say what it is and how it is used, with the plugin's
+    script capabilities. None when the plugin has no capability of that name either."""
+    for p in (await c.get_plugins()).get("plugins") or []:
+        if p.get("key") != plugin:
+            continue
+        caps = p.get("capabilities") or []
+        scripts = [x.get("name") for x in caps if x.get("type") == "script"]
+        for x in caps:
+            if x.get("name") == capability:
+                kind = x.get("type") or "unknown"
+                use = _CAPABILITY_USE.get(kind, "it works in OrcaSlicer's own window")
+                return {"error": "not_a_script",
+                        "detail": f"'{capability}' is a {kind} capability, not a script, so it can't be run: {use}.",
+                        "scripts": scripts}
+        return {"error": "unknown_capability", "detail": f"{p.get('name') or plugin} has no capability '{capability}'.",
+                "scripts": scripts}
+    return None
+
+
 @mcp.tool()
 async def list_plugins() -> dict:
     """List the plugins installed in OrcaSlicer, what each one can do, and its current options.
@@ -2436,7 +2464,12 @@ async def run_plugin(
         async with _client() as c:
             if (missing := await _capability_missing(c, "plugins", _PLUGINS_NEED)) is not None:
                 return missing
-            await c.run_plugin(plugin, capability)
+            try:
+                await c.run_plugin(plugin, capability)
+            except NotFound as e:
+                if "unknown_capability" not in str(e):
+                    raise
+                return await _not_a_script(c, plugin, capability) or _err(e)
             deadline = asyncio.get_running_loop().time() + timeout
             run = (await c.plugin_run_status()).get("run") or {}
             while run.get("running") and asyncio.get_running_loop().time() < deadline:

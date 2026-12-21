@@ -88,3 +88,20 @@ async def test_run_plugin_passes_on_a_refusal():
         422, json={"error": "plugin_not_active", "detail": "tick Activate for it in OrcaSlicer's Plugins window"}))
     out = await srv.run_plugin("k1", "Add ears")
     assert "plugin_not_active" in out["error"]
+
+
+@respx.mock
+async def test_running_a_slicing_pipeline_capability_says_how_it_is_used():
+    _status()
+    respx.post(f"{BASE}/api/v1/plugins/run").mock(return_value=httpx.Response(
+        404, json={"error": "unknown_capability", "detail": "not a Script capability of this plugin"}))
+    caps = [{"type": "slicing-pipeline", "name": "Support Fins", "enabled": True, "runnable": False, "config": {}},
+            {"type": "script", "name": "Support Fins - Check setup", "enabled": True, "runnable": True, "config": {}}]
+    respx.get(f"{BASE}/api/v1/plugins").mock(return_value=httpx.Response(
+        200, json={"plugins": [{"key": "fins", "name": "Support Fins", "active": True, "capabilities": caps}], "run": None}))
+    out = await srv.run_plugin("fins", "Support Fins")
+    assert out["error"] == "not_a_script"
+    assert "during each slice" in out["detail"]
+    assert out["scripts"] == ["Support Fins - Check setup"]
+    out = await srv.run_plugin("fins", "Nope")
+    assert out["error"] == "unknown_capability" and out["scripts"] == ["Support Fins - Check setup"]

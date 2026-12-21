@@ -1461,7 +1461,10 @@ async def list_objects() -> dict:
     """List the objects in the project with their ids, names, sizes, placement and plate; the object tools take these ids.
 
     Each has a stable id, name, size_mm, transform (offset/rotation/scale) and, on fork
-    v2.4.2-mcp.13 and later, the 0-based plate it sits on (-1 when it is off every plate).
+    v2.4.2-mcp.13 and later, the 0-based plate it sits on (-1 when it is off every plate). From
+    v2.5.4-mcp.25 each also lists its `parts` (solid parts, negative volumes and modifiers, with the
+    index remove_part takes) and `mass`: centre of mass, volume and footprint, and how far the centre
+    of mass sits inside the footprint (negative means it overhangs the base and may tip).
     """
     try:
         async with _client() as c:
@@ -3388,7 +3391,18 @@ async def render_plate(view: str = "editor", angle: str = "iso",
                        pitch: Annotated[float | None, Field(ge=-90, le=90, description=(
                            "Tilt the camera up (positive, looking down more) or down by this many degrees."))] = None,
                        zoom: Annotated[float | None, Field(ge=0.05, le=20, description=(
-                           "Zoom factor on top of `frame`: 2 is twice as close, 0.5 twice as far."))] = None):
+                           "Zoom factor on top of `frame`: 2 is twice as close, 0.5 twice as far."))] = None,
+                       xray: Annotated[bool, Field(description=(
+                           "Editor view only: draw the models see-through, like View > X-Ray, to show "
+                           "parts, negative volumes and modifiers inside them."))] = False,
+                       section_axis: Annotated[Literal["x", "y", "z"] | None, Field(description=(
+                           "Editor view only: cut the models open across this axis at section_mm and show "
+                           "the part on the low side, to see walls and hollows inside."))] = None,
+                       section_mm: Annotated[float | None, Field(description=(
+                           "Where the section cut is, in plate mm along section_axis."))] = None,
+                       belt: Annotated[Literal["designed", "raw"] | None, Field(description=(
+                           "Preview of a belt printer only: 'raw' shows the G-code as the machine moves "
+                           "(the tilted frame), 'designed' as the model was designed."))] = None):
     """Render a picture of the plate: the models before slicing (editor) or the toolpaths after it (preview).
 
     view="editor": the models on the bed BEFORE slicing - use to check
@@ -3403,15 +3417,29 @@ async def render_plate(view: str = "editor", angle: str = "iso",
     a side view of a small part would otherwise be a speck on a big bed.
     yaw, pitch, zoom: look from any side or closer at a detail, starting from `angle` and
     `frame`; they need the OrcaSlicer MCP build with the render_camera capability.
+    xray, section_axis and belt need fork v2.5.4-mcp.25 or later.
     """
     camera = {k: v for k, v in (("yaw", yaw), ("pitch", pitch), ("zoom", zoom)) if v is not None}
+    views: dict = {}
+    if xray:
+        views["xray"] = 1
+    if section_axis is not None:
+        if section_mm is None:
+            return {"error": "bad_param", "detail": "section_axis needs section_mm, where to cut"}
+        views.update(section_axis=section_axis, section_mm=section_mm)
+    if belt is not None:
+        views["belt"] = belt
     try:
         async with _client() as c:
             if camera and (missing := await _capability_missing(c, "render_camera", "the free render camera",
                                                                  "render_plate:camera")) is not None:
                 return missing
+            for cap, on in (("render_xray", xray), ("render_section", section_axis is not None),
+                            ("render_belt", belt is not None)):
+                if on and (missing := await _capability_missing(c, cap, _V25_NEED, "render_plate:views")) is not None:
+                    return missing
             png = await c.get_plate_render(view=view, angle=angle,
-                                           width=width, height=height, frame=frame, camera=camera)
+                                           width=width, height=height, frame=frame, camera={**camera, **views})
             return Image(data=png, format="png")
     except Conflict:
         if await _plate_is_empty():
@@ -3638,6 +3666,326 @@ async def check_printer_match() -> dict:
 # is reviewable at a glance; _apply_tool_annotations() raises on any tool
 # missing from it, and tests/test_tool_annotations.py enforces the inverse.
 
+# --- OrcaSlicer 2.5 features (fork v2.5.4-mcp.25 or later) ---------------------------------------------
+# Each tool checks the build's capability first: an older build would answer 404 or, for PUT /plates/{i},
+# take only the name and drop the settings.
+
+_V25_NEED = "fork v2.5.4-mcp.25 or later"
+
+_FACE_FILTER_DOC = (
+    "Which faces: 'all' (default), 'sides' (walls), 'top' (faces pointing up), 'bottom' (faces pointing "
+    "down) or 'overhangs' (faces tilted down more than overhang_angle from vertical, not on the bed).")
+
+
+def _face_filter(faces: str, overhang_angle: float | None, z_min_mm: float | None, z_max_mm: float | None,
+                 box_min_mm: list[float] | None, box_max_mm: list[float] | None) -> dict:
+    out: dict = {"faces": faces}
+    for k, v in (("overhang_angle", overhang_angle), ("z_min_mm", z_min_mm), ("z_max_mm", z_max_mm),
+                 ("box_min_mm", box_min_mm), ("box_max_mm", box_max_mm)):
+        if v is not None:
+            out[k] = v
+    return out
+
+
+async def _v25(cap: str, call) -> dict:
+    """Run `call(c)` after checking the build has `cap`; errors read as the other object-edit tools'."""
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, cap, _V25_NEED)) is not None:
+                return missing
+            return await call(c)
+    except ApiError as e:
+        return _m4_err(e, _V25_NEED)
+
+
+@mcp.tool()
+async def object_tool(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    action: Annotated[Literal["lay_flat", "drop", "repair", "reload", "fill_bed"], Field(description=(
+        "'lay_flat': lay the object on a flat face (the largest, or the one facing `normal`), like the Lay on "
+        "face tool. 'drop': move it down until it touches the bed. 'repair': fix holes and flipped faces, like "
+        "Fix model. 'reload': reload it from its file on disk after the file changed. 'fill_bed': fill the "
+        "rest of its plate with copies of it."))],
+    normal: Annotated[list[float] | None, Field(min_length=3, max_length=3, description=(
+        "lay_flat only: [x, y, z], the outward direction of the face to put on the bed, in plate axes, e.g. "
+        "[0, 1, 0] for the face now pointing to the back. Default: the largest flat face."))] = None,
+) -> dict:
+    """Run one of OrcaSlicer's one-click object tools on an object: lay it flat on a face, drop it to the bed, repair its mesh, reload it from disk, or fill the plate with copies.
+
+    repair reports the open edges before and after. reload refuses when the source file is gone.
+    fill_bed runs as a background job: poll get_job_status until idle, then list_objects. Undo
+    with Ctrl+Z in OrcaSlicer. Needs the OrcaSlicer MCP build with the object_tools capability."""
+    body = {"normal": normal} if action == "lay_flat" and normal is not None else {}
+    return await _v25("object_tools", lambda c: c.object_tool(object_id, action, body))
+
+
+@mcp.tool()
+async def mesh_boolean(
+    object_id: Annotated[int, Field(description="The object that is kept and changed, from list_objects.")],
+    tool_id: Annotated[int, Field(description="The other object, the one that adds to, cuts or trims it.")],
+    op: Annotated[Literal["union", "difference", "intersection"], Field(description=(
+        "'union' merges the two, 'difference' cuts the tool out of the object, 'intersection' keeps only "
+        "where they overlap."))],
+    keep_tool: Annotated[bool, Field(description="Keep the tool object afterwards (default: it is deleted).")] = False,
+) -> dict:
+    """Combine two objects with a mesh boolean (union, difference or intersection), like the Mesh boolean tool; use it to cut a hole of any shape or to merge parts into one solid.
+
+    Both objects are taken where they stand on the plate, so move them into place first with
+    transform_object. The result keeps object_id's settings. To cut a shape out without changing
+    the mesh, add_part with type 'negative' is lighter and stays editable. Needs the OrcaSlicer
+    MCP build with the object_tools capability."""
+    body = {"op": op, "tool_id": tool_id, "keep_tool": keep_tool}
+    return await _v25("object_tools", lambda c: c.object_tool(object_id, "boolean", body))
+
+
+@mcp.tool()
+async def add_part(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    shape: Annotated[Literal["box", "cylinder", "sphere"], Field(description="The part's shape.")],
+    size_mm: Annotated[list[float], Field(min_length=3, max_length=3, description=(
+        "[x, y, z] size in mm. For a cylinder, x is its diameter and z its height (y is ignored); "
+        "for a sphere, x is its diameter."))],
+    type: Annotated[Literal["part", "negative"], Field(description=(
+        "'part' adds solid material that prints with the object; 'negative' is a negative volume, cut "
+        "out of the object where it overlaps (a hole or slot)."))] = "part",
+    center_mm: Annotated[list[float] | None, Field(min_length=3, max_length=3, description=(
+        "[x, y, z] of the part's centre in plate mm (z above the bed). Default: the centre of the object."))] = None,
+    settings: Annotated[dict | None, Field(description=(
+        "Settings for this part alone, as set_object_config takes them (a solid part only)."))] = None,
+    name: Annotated[str | None, Field(description="A name for it in the object list.")] = None,
+) -> dict:
+    """Add a box, cylinder or sphere to an object as a solid part or as a negative volume cut out of it, as the object list's Add part and Add negative volume do.
+
+    The reply lists the object's parts; remove one with remove_part. list_objects lists each
+    object's parts. Needs the OrcaSlicer MCP build with the parts capability."""
+    body: dict = {"shape": shape, "size_mm": size_mm, "type": type}
+    if center_mm is not None:
+        body["center_mm"] = center_mm
+    if settings:
+        body["config"] = settings
+    if name:
+        body["name"] = name
+    return await _v25("parts", lambda c: c.add_part(object_id, body))
+
+
+@mcp.tool()
+async def remove_part(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    index: Annotated[int, Field(ge=0, description="The part's index on that object, from list_objects' 'parts'.")],
+) -> dict:
+    """Remove one part or negative volume from an object; an object's last solid part can't be removed. Needs the OrcaSlicer MCP build with the parts capability."""
+    return await _v25("parts", lambda c: c.remove_part(object_id, index))
+
+
+@mcp.tool()
+async def add_primitive(
+    shape: Annotated[Literal["box", "cylinder", "sphere"], Field(description="The shape to add.")],
+    size_mm: Annotated[list[float], Field(min_length=3, max_length=3, description=(
+        "[x, y, z] size in mm. For a cylinder, x is its diameter and z its height; for a sphere, x is its "
+        "diameter."))],
+    name: Annotated[str | None, Field(description="A name for the new object.")] = None,
+) -> dict:
+    """Add a new object of a simple shape (box, cylinder or sphere) to the plate, like the right-click Add primitive menu; use it for a test block or as the tool of mesh_boolean.
+
+    The reply gives the new object's id. Needs the OrcaSlicer MCP build with the parts capability."""
+    body: dict = {"shape": shape, "size_mm": size_mm}
+    if name:
+        body["name"] = name
+    return await _v25("parts", lambda c: c.add_primitive(body))
+
+
+@mcp.tool()
+async def align_objects(
+    object_ids: Annotated[list[int], Field(min_length=2, description="Two or more object ids, from list_objects.")],
+    how: Annotated[Literal["x_min", "x_max", "x_center", "y_min", "y_max", "y_center", "z_min", "z_max",
+                           "z_center", "distribute_x", "distribute_y", "distribute_z"], Field(description=(
+        "'x_min' lines up their left sides, 'x_max' their right sides, 'x_center' their centres, and the same "
+        "for y (front to back) and z (height). 'distribute_x' spaces them evenly along x (needs three or "
+        "more), and the same for y and z."))],
+) -> dict:
+    """Align or evenly space several objects along one axis, like the Align tool.
+
+    Undo with Ctrl+Z in OrcaSlicer. Needs the OrcaSlicer MCP build with the align capability."""
+    return await _v25("align", lambda c: c.align(object_ids, how))
+
+
+@mcp.tool()
+async def set_plate_settings(
+    plate: Annotated[int, Field(ge=0, description="The plate's index, from list_plates (the first is 0).")],
+    bed_type: Annotated[str | None, Field(description=(
+        "The plate type for this plate only, as the plate's settings dialog lists it, e.g. 'Textured PEI "
+        "Plate'. Pass \"default\" to follow the printer preset again.") )] = None,
+    print_sequence: Annotated[Literal["by layer", "by object", "default"] | None, Field(description=(
+        "Print the objects on this plate layer by layer or one after another; 'default' follows the "
+        "process preset again."))] = None,
+    spiral_vase: Annotated[Literal["on", "off", "default"] | None, Field(description=(
+        "Spiral vase mode for this plate; 'default' follows the process preset again."))] = None,
+    first_layer_filament_order: Annotated[list[int] | None, Field(description=(
+        "The order the filaments print in on the first layer, as 1-based filament numbers. Pass [] to "
+        "follow the preset again."))] = None,
+    name: Annotated[str | None, Field(description="A new name for the plate.")] = None,
+) -> dict:
+    """Change one plate's own settings (plate type, print sequence, spiral vase, first-layer filament order), like the plate's settings dialog; other plates keep theirs.
+
+    Only the arguments you pass change. list_plates shows each plate's settings, where null means
+    it follows the preset. Needs the OrcaSlicer MCP build with the plate_settings capability."""
+    body: dict = {}
+    if bed_type is not None:
+        body["bed_type"] = None if bed_type == "default" else bed_type
+    if print_sequence is not None:
+        body["print_sequence"] = None if print_sequence == "default" else print_sequence
+    if spiral_vase is not None:
+        body["spiral_vase"] = None if spiral_vase == "default" else spiral_vase == "on"
+    if first_layer_filament_order is not None:
+        body["first_layer_filament_order"] = first_layer_filament_order or None
+    if name is not None:
+        body["name"] = name
+    if not body:
+        return {"error": "nothing_to_change", "detail": "pass at least one setting to change"}
+    return await _v25("plate_settings", lambda c: c.put_plate(plate, body))
+
+
+@mcp.tool()
+async def order_objects(
+    plate: Annotated[int, Field(ge=0, description="The plate's index, from list_plates (the first is 0).")],
+    by: Annotated[Literal["name", "filament", "height", "size"], Field(description=(
+        "Order by name, by filament, by height (shortest first) or by size."))],
+    all_plates: Annotated[bool, Field(description="Order the objects on every plate, not just this one.")] = False,
+) -> dict:
+    """Sort the objects on a plate, as the object list's Order By menu does; with print_sequence 'by object' this is the order they print in.
+
+    Needs the OrcaSlicer MCP build with the plate_settings capability."""
+    return await _v25("plate_settings", lambda c: c.order_plate(plate, by, all_plates))
+
+
+@mcp.tool()
+async def add_filament(
+    preset: Annotated[str | None, Field(description=(
+        "The filament preset for the new slot, as list_presets names it. Default: the same as the last slot."))] = None,
+    colour: Annotated[str | None, Field(description="The slot's colour as #RRGGBB.")] = None,
+) -> dict:
+    """Add a filament slot, like the + beside the filament list; get_filament_slots shows the slots after.
+
+    Needs the OrcaSlicer MCP build with the filament_add capability."""
+    body: dict = {}
+    if preset:
+        body["preset"] = preset
+    if colour:
+        body["colour"] = colour
+    return await _v25("filament_add", lambda c: c.add_filament(body))
+
+
+@mcp.tool()
+async def add_mixed_filament(
+    components: Annotated[list[int], Field(min_length=2, description=(
+        "Two or more 1-based filament slot numbers to mix, e.g. [1, 2]."))],
+    ratios: Annotated[list[int] | None, Field(description=(
+        "Whole percentages, one per component, adding up to 100. Default: an even split."))] = None,
+) -> dict:
+    """Add a mixed filament: a virtual slot that blends two or more real filaments layer by layer to make a new colour, as OrcaSlicer 2.5's colour mixing does.
+
+    The reply gives the new slot's number, which objects and paint_object can then use like any
+    filament. Needs the OrcaSlicer MCP build with the mixed_filaments capability."""
+    mixed: dict = {"components": components}
+    if ratios is not None:
+        mixed["ratios"] = ratios
+    return await _v25("mixed_filaments", lambda c: c.add_filament({"mixed": mixed}))
+
+
+@mcp.tool()
+async def remove_filament(
+    filament: Annotated[int, Field(ge=1, description="The 1-based slot number to remove.")],
+    replace_with: Annotated[int | None, Field(ge=1, description=(
+        "The slot that objects and paint using it switch to. Default: OrcaSlicer's choice, as when "
+        "deleting a slot by hand."))] = None,
+) -> dict:
+    """Remove a filament slot; the last one can't be removed. Needs the OrcaSlicer MCP build with the filament_add capability."""
+    return await _v25("filament_add", lambda c: c.delete_filament(filament, replace_with))
+
+
+@mcp.tool()
+async def paint_object(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    what: Annotated[Literal["support", "seam", "color", "fuzzy_skin"], Field(description=(
+        "Which painting tool: support enforcers/blockers, seam enforcers/blockers, colour (a filament) or "
+        "fuzzy skin."))],
+    state: Annotated[Literal["enforce", "block", "erase", "paint"] | None, Field(description=(
+        "'enforce' or 'block' for support and seam, 'enforce' for fuzzy skin, 'paint' for colour, and "
+        "'erase' to clear paint. Default: 'paint' for colour, else 'enforce'."))] = None,
+    filament: Annotated[int | None, Field(ge=1, description="color only: the 1-based filament to paint with.")] = None,
+    faces: Annotated[Literal["all", "sides", "top", "bottom", "overhangs"], Field(description=_FACE_FILTER_DOC)] = "all",
+    overhang_angle: Annotated[float | None, Field(ge=0, le=90, description=(
+        "For faces='overhangs': how far from vertical a face must tilt down to count, in degrees (default 45)."))] = None,
+    z_min_mm: Annotated[float | None, Field(description="Only faces at or above this height (plate mm).")] = None,
+    z_max_mm: Annotated[float | None, Field(description="Only faces at or below this height (plate mm).")] = None,
+    box_min_mm: Annotated[list[float] | None, Field(min_length=3, max_length=3, description=(
+        "With box_max_mm: only faces inside this box, [x, y, z] corners in plate mm."))] = None,
+    box_max_mm: Annotated[list[float] | None, Field(min_length=3, max_length=3, description=(
+        "The other corner of the box."))] = None,
+) -> dict:
+    """Paint supports, seams, colour or fuzzy skin onto whole faces of an object chosen by direction, height or a box, as the painting tools do with a brush.
+
+    The paint lands on whole triangles of the mesh, so a coarse mesh paints in coarse patches.
+    Paint again with state 'erase' and the same filter to clear it. Close any painting tool open
+    in OrcaSlicer first. Check the result with render_plate. Needs the OrcaSlicer MCP build with
+    the paint capability."""
+    body: dict = {"what": what, **_face_filter(faces, overhang_angle, z_min_mm, z_max_mm, box_min_mm, box_max_mm)}
+    if state is not None:
+        body["state"] = state
+    if filament is not None:
+        body["filament"] = filament
+    return await _v25("paint", lambda c: c.paint(object_id, body))
+
+
+@mcp.tool()
+async def texture_object(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    image: Annotated[str, Field(description="Path of a PNG or JPEG on the computer running OrcaSlicer.")],
+    depth_mm: Annotated[float, Field(ge=-5, le=5, description=(
+        "How far the brightest parts of the image raise the surface, in mm (negative sinks it). Default 0.4."))] = 0.4,
+    tile_mm: Annotated[float, Field(ge=0.5, le=1000, description="The size one copy of the image covers, in mm.")] = 12.5,
+    invert: Annotated[bool, Field(description="Raise the dark parts of the image instead of the bright ones.")] = False,
+    faces: Annotated[Literal["all", "sides", "top", "bottom", "overhangs"], Field(description=_FACE_FILTER_DOC)] = "sides",
+    z_min_mm: Annotated[float | None, Field(description="Only faces at or above this height (plate mm).")] = None,
+    z_max_mm: Annotated[float | None, Field(description="Only faces at or below this height (plate mm).")] = None,
+) -> dict:
+    """Emboss an image onto an object's surface as real geometry, like OrcaSlicer 2.5's Texture displacement tool followed by Bake; use it for knurled grips or a surface pattern.
+
+    The mesh is refined and moved, so the object gets many more triangles and can take minutes
+    on a large model. Undo with Ctrl+Z in OrcaSlicer. Needs the OrcaSlicer MCP build with the
+    texture_displacement capability."""
+    body: dict = {"image": image, "depth_mm": depth_mm, "tile_mm": tile_mm, "invert": invert,
+                  **_face_filter(faces, None, z_min_mm, z_max_mm, None, None)}
+    return await _v25("texture_displacement", lambda c: c.texture(object_id, body))
+
+
+@mcp.tool()
+async def publish_project(
+    path: Annotated[str, Field(description="Where to write the .3mf, on the computer running OrcaSlicer.")],
+    keys: Annotated[list[str] | None, Field(description=(
+        "The settings the shared file pins. Default: the settings changed from the system presets, as "
+        "the Publish dialog ticks them."))] = None,
+    require_filament_types: Annotated[bool, Field(description=(
+        "Record each filament's type so whoever opens the file is told when theirs differ."))] = True,
+    overwrite: Annotated[bool, Field(description="Replace a file already at `path`.")] = False,
+) -> dict:
+    """Write the project as a shareable 3MF that carries only chosen settings, like File > Publish 3MF in OrcaSlicer 2.5; use it to share a model with settings that work on other people's printers.
+
+    Unlike save_project it does not change the project's own file. Replacing a file needs
+    overwrite and the Preferences box for file changes, as save_project does. Needs the
+    OrcaSlicer MCP build with the publish_3mf capability."""
+    body: dict = {"path": path, "require_filament_types": require_filament_types, "overwrite": overwrite}
+    if keys is not None:
+        body["keys"] = keys
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "publish_3mf", _V25_NEED)) is not None:
+                return missing
+            return await c.publish_project(body)
+    except ApiError as e:
+        return _project_err(e)
+
+
 _TOOL_ANNOTATIONS: dict[str, tuple[str, bool, bool]] = {
     # name: (title, read_only, destructive)
     "get_status": ("Get OrcaSlicer status", True, False),
@@ -3679,6 +4027,20 @@ _TOOL_ANNOTATIONS: dict[str, tuple[str, bool, bool]] = {
     "cut_object": ("Cut object in two", False, True),
     "add_modifier": ("Add modifier", False, False),
     "remove_modifier": ("Remove modifier", False, True),
+    "object_tool": ("Run an object tool", False, True),
+    "mesh_boolean": ("Mesh boolean", False, True),
+    "add_part": ("Add part or negative volume", False, False),
+    "remove_part": ("Remove part", False, True),
+    "add_primitive": ("Add primitive object", False, False),
+    "align_objects": ("Align objects", False, False),
+    "set_plate_settings": ("Set plate settings", False, False),
+    "order_objects": ("Order objects", False, False),
+    "add_filament": ("Add filament slot", False, False),
+    "add_mixed_filament": ("Add mixed filament", False, False),
+    "remove_filament": ("Remove filament slot", False, True),
+    "paint_object": ("Paint object faces", False, False),
+    "texture_object": ("Texture object surface", False, True),
+    "publish_project": ("Publish shareable 3MF", False, False),
     "rename_plate": ("Rename plate", False, False),
     "get_layer_gcode": ("Get per-layer pauses and changes", True, False),
     "set_layer_gcode": ("Set per-layer pauses and changes", False, False),

@@ -27,6 +27,17 @@
 - On the build, with several OrcaSlicer windows open, the connection talks to the first one. Call `list_objects` right before
   slicing if the user may have edited the plate.
 
+## Defaults that changed in OrcaSlicer 2.5
+
+- Bambu Lab process presets default to `sparse_infill_pattern` Grid, not Cross Hatch. A preset based on one
+  that doesn't set its own pattern changed too, so read the pattern rather than assume it.
+- In Filament for Features, a feature left on Default prints with the object's own filament. Setting
+  `sparse_infill_filament_id` (or another feature's `*_filament_id`) no longer moves the features left on Default.
+- `enable_arc_fitting` is a choice, not on/off: `disabled`, `enabled`, or `sparse_infill` (arcs in sparse
+  infill only, walls stay exact).
+- A model loaded with a texture comes in as geometry only (`texture_skipped` in the reply): matching a texture
+  to filaments is a dialog in the window.
+
 ## The plugin's slice reading
 
 - The plugin learns about a slice from OrcaSlicer's slice messages, one slice per plate. After a change on the

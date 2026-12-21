@@ -2612,7 +2612,8 @@ async def load_model(path: str) -> dict:
 
     The path is on the OrcaSlicer host. .step/.stp need fork v2.3.2-mcp.3 or later; large STEP
     files can take a minute to tessellate, and the call waits. A .3mf is imported as geometry
-    only.
+    only. A model with a texture also loads as geometry only, and the reply's texture_skipped
+    says so: turning a texture into filament colours needs File > Import in the window.
     """
     try:
         async with _client() as c:

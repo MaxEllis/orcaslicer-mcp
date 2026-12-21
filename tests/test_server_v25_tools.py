@@ -132,3 +132,12 @@ async def test_render_views_are_sent_and_gated(monkeypatch):
     _env(monkeypatch, caps=())
     out = await srv.render_plate(view="preview", belt="raw")
     assert "render_belt" in out["error"] and r.call_count == 2
+
+
+@respx.mock
+async def test_refusals_keep_what_the_agent_needs_to_correct_the_call(monkeypatch):
+    _env(monkeypatch)
+    respx.put(f"{U}/plates/0").mock(return_value=httpx.Response(
+        400, json={"error": "bad_bed_type", "allowed": ["Cool Plate", "Textured PEI Plate"]}))
+    out = await srv.set_plate_settings(0, bed_type="Glass")
+    assert out["allowed"] == ["Cool Plate", "Textured PEI Plate"] and "errors" not in out

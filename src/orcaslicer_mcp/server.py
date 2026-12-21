@@ -3687,6 +3687,24 @@ def _face_filter(faces: str, overhang_angle: float | None, z_min_mm: float | Non
     return out
 
 
+# What these routes' refusals carry besides the token, kept so the agent can correct the call: the
+# values allowed, the object's parts, how many filaments or plates there are.
+_V25_ERR_FIELDS = ("allowed", "parts", "count", "physical_filaments", "filament", "max", "detail")
+
+
+def _v25_err(e: ApiError) -> dict:
+    out = _m4_err(e, _V25_NEED)
+    if isinstance(e, NotFound) and e.route_missing:
+        return out
+    if not out.get("errors"):
+        out.pop("errors", None)
+    body = getattr(e, "body", None) or {}
+    for k in _V25_ERR_FIELDS:
+        if k in body and k not in out:
+            out[k] = body[k]
+    return out
+
+
 async def _v25(cap: str, call) -> dict:
     """Run `call(c)` after checking the build has `cap`; errors read as the other object-edit tools'."""
     try:
@@ -3695,7 +3713,7 @@ async def _v25(cap: str, call) -> dict:
                 return missing
             return await call(c)
     except ApiError as e:
-        return _m4_err(e, _V25_NEED)
+        return _v25_err(e)
 
 
 @mcp.tool()
@@ -3708,7 +3726,8 @@ async def object_tool(
         "rest of its plate with copies of it."))],
     normal: Annotated[list[float] | None, Field(min_length=3, max_length=3, description=(
         "lay_flat only: [x, y, z], the outward direction of the face to put on the bed, in plate axes, e.g. "
-        "[0, 1, 0] for the face now pointing to the back. Default: the largest flat face."))] = None,
+        "[0, 1, 0] for the face now pointing to the back. The flat face nearest that direction goes down, "
+        "and the reply's face_normal says which. Default: the largest flat face."))] = None,
 ) -> dict:
     """Run one of OrcaSlicer's one-click object tools on an object: lay it flat on a face, drop it to the bed, repair its mesh, reload it from disk, or fill the plate with copies.
 
@@ -3899,7 +3918,10 @@ async def remove_filament(
         "The slot that objects and paint using it switch to. Default: OrcaSlicer's choice, as when "
         "deleting a slot by hand."))] = None,
 ) -> dict:
-    """Remove a filament slot; the last one can't be removed. Needs the OrcaSlicer MCP build with the filament_add capability."""
+    """Remove a filament slot; the last one can't be removed.
+
+    A mixed filament that blended the removed slot stays, broken, as in the window; the reply then
+    has broken_mixed_filament. Needs the OrcaSlicer MCP build with the filament_add capability."""
     return await _v25("filament_add", lambda c: c.delete_filament(filament, replace_with))
 
 

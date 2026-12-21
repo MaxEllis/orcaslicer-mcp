@@ -242,6 +242,18 @@
       "description": "Check whether arranging or orienting is still running; wait for idle before reading positions or slicing."
     },
     {
+      "name": "list_plugins",
+      "description": "List the plugins installed in OrcaSlicer, what each one can do, and its current options."
+    },
+    {
+      "name": "set_plugin_config",
+      "description": "Change the options of one plugin capability, as Save on its Configure page in OrcaSlicer's Plugins window does."
+    },
+    {
+      "name": "run_plugin",
+      "description": "Run one of a plugin's script capabilities, as its Run button in OrcaSlicer's Plugins window does, and wait for the result."
+    },
+    {
       "name": "watch_events",
       "description": "Listen to OrcaSlicer's live events (slices, setting changes, projects opened) for a few seconds."
     },

@@ -363,6 +363,19 @@ class OrcaClient:
     async def job_status(self) -> dict:
         return await self._request("GET", "/api/v1/jobs/status")
 
+    # Installed OrcaSlicer plugins (capability "plugins").
+    async def get_plugins(self) -> dict:
+        return await self._request("GET", "/api/v1/plugins")
+
+    async def set_plugin_config(self, body: dict) -> dict:
+        return await self._request("PUT", "/api/v1/plugins/config", json=body)
+
+    async def run_plugin(self, plugin: str, capability: str) -> dict:
+        return await self._request("POST", "/api/v1/plugins/run", json={"plugin": plugin, "capability": capability})
+
+    async def plugin_run_status(self) -> dict:
+        return await self._request("GET", "/api/v1/plugins/run")
+
     # Plates (fork v2.4.2-mcp.13 and later).
     async def get_plates(self) -> dict:
         return await self._request("GET", "/api/v1/plates")

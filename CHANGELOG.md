@@ -7,6 +7,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- `list_plugins`, `set_plugin_config` and `run_plugin`: the assistant finds the plugins installed in OrcaSlicer, reads and changes their options, and runs script plugins, with a restore point before each run. They work with any plugin, without knowing it in advance. Needs the OrcaSlicer MCP build with the `plugins` capability.
+
 ## [0.1.31] - 2026-12-20
 The new warnings need the OrcaSlicer MCP build v2.5.4-mcp.24 or later. On an older build the tools work as before.
 

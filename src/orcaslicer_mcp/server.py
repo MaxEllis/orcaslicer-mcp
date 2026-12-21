@@ -2361,6 +2361,96 @@ async def get_job_status() -> dict:
         return _m4b_err(e)
 
 
+_PLUGINS_NEED = "the plugin routes"
+
+
+@mcp.tool()
+async def list_plugins() -> dict:
+    """List the plugins installed in OrcaSlicer, what each one can do, and its current options.
+
+    Read-only. Check this when the user names a plugin or asks for something OrcaSlicer itself has no
+    setting for: a plugin may do it. For each plugin: key, name, description, version, whether it is
+    active (its Activate box in OrcaSlicer's Plugins window; an inactive one lists no capabilities)
+    and its capabilities. A capability's type says how it is used: a 'script' one runs on request
+    with run_plugin; a 'slicing-pipeline' one runs by itself during each slice once a preset turns
+    it on, which only the user can do; 'pages', 'printer-connection' and 'resource-texture' ones work
+    in OrcaSlicer's own window. `config` is a capability's options, which set_plugin_config changes;
+    the plugin's description is the only guide to what they mean. Needs the OrcaSlicer MCP build with
+    the plugins capability."""
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "plugins", _PLUGINS_NEED)) is not None:
+                return missing
+            return await c.get_plugins()
+    except ApiError as e:
+        return _err(e)
+
+
+@mcp.tool()
+async def set_plugin_config(
+    plugin: Annotated[str, Field(description="The plugin's key from list_plugins.")],
+    capability: Annotated[str, Field(description="The capability's name from list_plugins.")],
+    config: Annotated[dict, Field(description=(
+        "The capability's complete options, which replace the stored ones: start from its `config` in "
+        "list_plugins and change only what you mean to."))],
+    type: Annotated[str | None, Field(description=(
+        "The capability's type from list_plugins; needed only when two of the plugin's capabilities share "
+        "the name."))] = None,
+) -> dict:
+    """Change the options of one plugin capability, as Save on its Configure page in OrcaSlicer's Plugins window does.
+
+    The reply holds the options `before` and after. Plugin options live outside the project, so
+    the MCP panel shows the change but cannot undo it and a restore point does not bring it back:
+    to undo, call this again with `before`. A printer connection's options hold its login and
+    stay locked unless the user allows connection edits in OrcaSlicer's Preferences. Needs the
+    OrcaSlicer MCP build with the plugins capability."""
+    body: dict = {"plugin": plugin, "capability": capability, "config": config}
+    if type:
+        body["type"] = type
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "plugins", _PLUGINS_NEED)) is not None:
+                return missing
+            return await c.set_plugin_config(body)
+    except ApiError as e:
+        return _err(e)
+
+
+@mcp.tool()
+async def run_plugin(
+    plugin: Annotated[str, Field(description="The plugin's key from list_plugins.")],
+    capability: Annotated[str, Field(description="The name of one of its 'script' capabilities.")],
+    timeout: Annotated[int, Field(ge=1, le=600, description="Seconds to wait for the run to finish.")] = 120,
+) -> dict:
+    """Run one of a plugin's script capabilities, as its Run button in OrcaSlicer's Plugins window does, and wait for the result.
+
+    Tell the user which plugin you are about to run and why: a script can change anything
+    OrcaSlicer's plugin API reaches, the model and plate included. OrcaSlicer takes a restore
+    point first, so the user can roll the run back in the MCP panel. Set the script's options
+    with set_plugin_config before running it. The reply's `result` has the script's `status`
+    (success, skipped, recoverable_error, fatal_error, or error when it crashed), its `message`
+    and any `data`. If the plugin lacks a permission, the run fails and OrcaSlicer asks the user
+    to allow it; once they have, run it again. Needs the OrcaSlicer MCP build with the plugins
+    capability."""
+    try:
+        async with _client() as c:
+            if (missing := await _capability_missing(c, "plugins", _PLUGINS_NEED)) is not None:
+                return missing
+            await c.run_plugin(plugin, capability)
+            deadline = asyncio.get_running_loop().time() + timeout
+            run = (await c.plugin_run_status()).get("run") or {}
+            while run.get("running") and asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(0.5)
+                run = (await c.plugin_run_status()).get("run") or {}
+    except ApiError as e:
+        return _err(e)
+    if run.get("running"):
+        return {"running": True, "plugin": plugin, "capability": capability,
+                "detail": f"Still running after {timeout} s. Call run_plugin again later: it answers "
+                          "plugin_running until this run ends."}
+    return {"plugin": plugin, "capability": capability, "result": run.get("result")}
+
+
 @mcp.tool()
 async def watch_events(seconds: int = 10) -> dict:
     """Listen to OrcaSlicer's live events (slices, setting changes, projects opened) for a few seconds.
@@ -3682,6 +3772,9 @@ _TOOL_ANNOTATIONS: dict[str, tuple[str, bool, bool]] = {
     "get_layer_gcode": ("Get per-layer pauses and changes", True, False),
     "set_layer_gcode": ("Set per-layer pauses and changes", False, False),
     "run_calibration": ("Set up a calibration test (replaces the open session)", False, True),
+    "list_plugins": ("List installed OrcaSlicer plugins", True, False),
+    "set_plugin_config": ("Change a plugin's options", False, False),
+    "run_plugin": ("Run a plugin script", False, True),
     "arrange_plate": ("Arrange plate", False, False),
     "add_plate": ("Add plate", False, False),
     "select_plate": ("Select plate", False, False),

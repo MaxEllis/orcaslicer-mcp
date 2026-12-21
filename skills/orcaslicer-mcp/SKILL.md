@@ -65,6 +65,11 @@ OrcaSlicer MCP panel, where the user can revert it.
 - Newer builds can cut an object (`cut_object`), add a modifier with its own settings (`add_modifier`), add
   a pause or filament change at a height (`set_layer_gcode`, after `get_layer_gcode`) and set up a
   calibration test (`run_calibration`, which replaces the project). An older build says it can't.
+- Builds from v2.5.4-mcp.25 also run the one-click object tools (`object_tool`), combine objects
+  (`mesh_boolean`), add parts and negative volumes (`add_part`), align objects, set one plate's own
+  settings, add filament slots and mixed filaments, paint faces (`paint_object`), emboss a texture
+  (`texture_object`) and publish a shareable 3MF (`publish_project`). `render_plate` takes `xray` and
+  `section_axis` to see inside.
 
 ## Printers and past prints
 

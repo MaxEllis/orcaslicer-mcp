@@ -395,6 +395,46 @@ class OrcaClient:
     async def remove_modifier(self, obj_id: int, index: int) -> dict:
         return await self._request("DELETE", f"/api/v1/objects/{obj_id}/modifiers/{index}")
 
+    # OrcaSlicer 2.5 features, fork v2.5.4-mcp.25 and later.
+    async def object_tool(self, obj_id: int, tool: str, body: dict | None = None) -> dict:
+        # Repair and boolean run CGAL/mcut on the GUI thread; the fork holds the request up to 180 s.
+        return await self._request("POST", f"/api/v1/objects/{obj_id}/{tool}", json=body or {}, timeout=190.0)
+
+    async def add_part(self, obj_id: int, body: dict) -> dict:
+        return await self._request("POST", f"/api/v1/objects/{obj_id}/parts", json=body)
+
+    async def remove_part(self, obj_id: int, index: int) -> dict:
+        return await self._request("DELETE", f"/api/v1/objects/{obj_id}/parts/{index}")
+
+    async def add_primitive(self, body: dict) -> dict:
+        return await self._request("POST", "/api/v1/objects", json=body)
+
+    async def align(self, object_ids: list[int], how: str) -> dict:
+        return await self._request("POST", "/api/v1/align", json={"object_ids": object_ids, "how": how})
+
+    async def put_plate(self, index: int, body: dict) -> dict:
+        return await self._request("PUT", f"/api/v1/plates/{index}", json=body)
+
+    async def order_plate(self, index: int, by: str, all_plates: bool) -> dict:
+        return await self._request("POST", f"/api/v1/plates/{index}/order", json={"by": by, "all_plates": all_plates})
+
+    async def add_filament(self, body: dict) -> dict:
+        return await self._request("POST", "/api/v1/filaments", json=body)
+
+    async def delete_filament(self, filament: int, replace_with: int | None) -> dict:
+        body = {} if replace_with is None else {"replace_with": replace_with}
+        return await self._request("DELETE", f"/api/v1/filaments/{filament}", json=body)
+
+    async def paint(self, obj_id: int, body: dict) -> dict:
+        return await self._request("POST", f"/api/v1/objects/{obj_id}/paint", json=body, timeout=130.0)
+
+    async def texture(self, obj_id: int, body: dict) -> dict:
+        # The bake refines and displaces the mesh on the GUI thread; the fork holds the request up to 300 s.
+        return await self._request("POST", f"/api/v1/objects/{obj_id}/texture", json=body, timeout=310.0)
+
+    async def publish_project(self, body: dict) -> dict:
+        return await self._request("POST", "/api/v1/project/publish", json=body, timeout=130.0)
+
     async def get_layer_gcode(self) -> dict:
         return await self._request("GET", "/api/v1/plate/layer_gcode")
 

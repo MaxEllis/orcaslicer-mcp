@@ -42,6 +42,16 @@ ARGS = {
     "compare_settings": {"key": "layer_height", "values": [0.2, 0.3]},
     "add_modifier": {"object_id": 0, "shape": "box", "size_mm": [10, 10, 10], "settings": {"wall_loops": 4}},
     "run_calibration": {"test": "temperature_tower", "start": 230, "end": 190, "step": 5},
+    "object_tool": {"object_id": 0, "action": "drop"},
+    "mesh_boolean": {"object_id": 0, "tool_id": 1, "op": "union"},
+    "add_part": {"object_id": 0, "shape": "box", "size_mm": [10, 10, 10]},
+    "add_primitive": {"shape": "box", "size_mm": [10, 10, 10]},
+    "align_objects": {"object_ids": [0, 1], "how": "x_min"},
+    "set_plate_settings": {"plate": 0, "print_sequence": "by object"},
+    "order_objects": {"plate": 0, "by": "name"},
+    "add_mixed_filament": {"components": [1, 2]},
+    "remove_filament": {"filament": 2},
+    "paint_object": {"object_id": 0, "what": "support"},
 }
 # Tools that talk to the printer, not OrcaSlicer (the fake printer address is unreachable).
 PRINTER_TOOLS = {"check_printer_match", "get_printer_status", "list_print_history", "wait_for_printer"}

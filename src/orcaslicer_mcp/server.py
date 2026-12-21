@@ -3921,7 +3921,7 @@ async def remove_filament(
     """Remove a filament slot; the last one can't be removed.
 
     A mixed filament that blended the removed slot stays, broken, as in the window; the reply then
-    has broken_mixed_filament. Needs the OrcaSlicer MCP build with the filament_add capability."""
+    lists those slots in broken_mixed_filaments. Needs the OrcaSlicer MCP build with the filament_add capability."""
     return await _v25("filament_add", lambda c: c.delete_filament(filament, replace_with))
 
 

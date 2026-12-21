@@ -3956,7 +3956,8 @@ async def set_plate_settings(
     plate: Annotated[int, Field(ge=0, description="The plate's index, from list_plates (the first is 0).")],
     bed_type: Annotated[str | None, Field(description=(
         "The plate type for this plate only, as the plate's settings dialog lists it, e.g. 'Textured PEI "
-        "Plate'. Pass \"default\" to follow the printer preset again.") )] = None,
+        "Plate'. Pass \"default\" to follow the printer preset again. Only a printer that takes several bed "
+        "types has one per plate; on others this is refused, so set curr_bed_type with set_config instead.") )] = None,
     print_sequence: Annotated[Literal["by layer", "by object", "default"] | None, Field(description=(
         "Print the objects on this plate layer by layer or one after another; 'default' follows the "
         "process preset again."))] = None,

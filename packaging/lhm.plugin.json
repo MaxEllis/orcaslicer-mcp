@@ -380,6 +380,62 @@
     {
       "name": "check_printer_match",
       "description": "Check the active OrcaSlicer profile against the printer before printing: on a Bambu Lab printer, that each filament's slot preset matches what its AMS tray holds; on Klipper, the printer's own settings (nozzle, bed, speeds, temperatures). Warnings only."
+    },
+    {
+      "name": "object_tool",
+      "description": "Run one of OrcaSlicer's one-click object tools on an object: lay it flat on a face, drop it to the bed, repair its mesh, reload it from disk, or fill the plate with copies."
+    },
+    {
+      "name": "mesh_boolean",
+      "description": "Combine two objects with a mesh boolean (union, difference or intersection), like the Mesh boolean tool; use it to cut a hole of any shape or to merge parts into one solid."
+    },
+    {
+      "name": "add_part",
+      "description": "Add a box, cylinder or sphere to an object as a solid part or as a negative volume cut out of it, as the object list's Add part and Add negative volume do."
+    },
+    {
+      "name": "remove_part",
+      "description": "Remove one part or negative volume from an object; an object's last solid part can't be removed. Needs the OrcaSlicer MCP build with the parts capability."
+    },
+    {
+      "name": "add_primitive",
+      "description": "Add a new object of a simple shape (box, cylinder or sphere) to the plate, like the right-click Add primitive menu; use it for a test block or as the tool of mesh_boolean."
+    },
+    {
+      "name": "align_objects",
+      "description": "Align or evenly space several objects along one axis, like the Align tool."
+    },
+    {
+      "name": "set_plate_settings",
+      "description": "Change one plate's own settings (plate type, print sequence, spiral vase, first-layer filament order), like the plate's settings dialog; other plates keep theirs."
+    },
+    {
+      "name": "order_objects",
+      "description": "Sort the objects on a plate, as the object list's Order By menu does; with print_sequence 'by object' this is the order they print in."
+    },
+    {
+      "name": "add_filament",
+      "description": "Add a filament slot, like the + beside the filament list; get_filament_slots shows the slots after."
+    },
+    {
+      "name": "add_mixed_filament",
+      "description": "Add a mixed filament: a virtual slot that blends two or more real filaments layer by layer to make a new colour, as OrcaSlicer 2.5's colour mixing does."
+    },
+    {
+      "name": "remove_filament",
+      "description": "Remove a filament slot; the last one can't be removed."
+    },
+    {
+      "name": "paint_object",
+      "description": "Paint supports, seams, colour or fuzzy skin onto whole faces of an object chosen by direction, height or a box, as the painting tools do with a brush."
+    },
+    {
+      "name": "texture_object",
+      "description": "Emboss an image onto an object's surface as real geometry, like OrcaSlicer 2.5's Texture displacement tool followed by Bake; use it for knurled grips or a surface pattern."
+    },
+    {
+      "name": "publish_project",
+      "description": "Write the project as a shareable 3MF that carries only chosen settings, like File > Publish 3MF in OrcaSlicer 2.5; use it to share a model with settings that work on other people's printers."
     }
   ],
   "prompts": [

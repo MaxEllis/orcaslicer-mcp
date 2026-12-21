@@ -1462,8 +1462,8 @@ async def list_objects() -> dict:
 
     Each has a stable id, name, size_mm, transform (offset/rotation/scale) and, on fork
     v2.4.2-mcp.13 and later, the 0-based plate it sits on (-1 when it is off every plate). From
-    v2.5.4-mcp.25 each also lists its `parts` (solid parts, negative volumes and modifiers, with the
-    index remove_part takes) and `mass`: centre of mass, volume and footprint, and how far the centre
+    v2.5.4-mcp.25 each also lists its `parts` (solid parts and negative volumes, with the index
+    remove_part takes; modifiers stay under `modifiers`) and `mass`: centre of mass, volume and footprint, and how far the centre
     of mass sits inside the footprint (negative means it overhangs the base and may tip).
     """
     try:

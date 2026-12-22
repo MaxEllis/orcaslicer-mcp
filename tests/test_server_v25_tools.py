@@ -71,6 +71,28 @@ async def test_mesh_boolean_and_parts(monkeypatch):
 
 
 @respx.mock
+async def test_assign_filament_to_an_object_or_one_part(monkeypatch):
+    _env(monkeypatch, caps=("object_filament",))
+    r = respx.put(f"{U}/objects/3/filament").mock(return_value=httpx.Response(200, json={"changed": True}))
+    assert await srv.assign_filament(3, 2) == {"changed": True}
+    assert _body(r) == {"filament": 2}
+    await srv.assign_filament(3, 0, part=1)
+    assert _body(r) == {"filament": 0, "part": 1}
+    assert (await srv.assign_filament(3, 0))["error"] == "bad_filament" and r.call_count == 2
+
+
+@respx.mock
+async def test_assign_filament_refusal_keeps_the_parts_and_an_older_build_is_named(monkeypatch):
+    _env(monkeypatch, caps=("object_filament",))
+    parts = [{"index": 0, "name": "lid", "filament": 1}]
+    r = respx.put(f"{U}/objects/3/filament").mock(return_value=httpx.Response(422, json={"error": "unknown_part", "parts": parts}))
+    assert (await srv.assign_filament(3, 2, part=5))["parts"] == parts
+    _env(monkeypatch)
+    out = await srv.assign_filament(3, 2)
+    assert "fork v2.5.4-mcp.26 or later" in out["error"] and r.call_count == 1
+
+
+@respx.mock
 async def test_plate_settings_map_default_to_null(monkeypatch):
     _env(monkeypatch)
     r = respx.put(f"{U}/plates/1").mock(return_value=httpx.Response(200, json={"changed": True}))

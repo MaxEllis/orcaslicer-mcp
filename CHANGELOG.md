@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.1.33] - 2026-12-22
+`assign_filament` needs the OrcaSlicer MCP build v2.5.4-mcp.26 or later.
+
+### Added
+- `assign_filament` sets the filament of an object, or of one part of it ([#30](https://github.com/MaxEllis/orcaslicer-mcp/issues/30)).
+- `list_objects` gives the filament each object and part prints with. Needs v2.5.4-mcp.26.
+
+### Fixed
+- `add_part` and `add_modifier` keep an `extruder` (filament) setting. It was reset without a word. Needs v2.5.4-mcp.26.
+
 ## [0.1.32] - 2026-12-21
 The new tools need the OrcaSlicer MCP build v2.5.4-mcp.25 or later. On an older build or the plugin they say so and change nothing.
 

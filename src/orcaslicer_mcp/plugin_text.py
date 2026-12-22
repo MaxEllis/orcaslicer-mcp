@@ -105,6 +105,8 @@ _ACTIONS: dict[str, tuple[str, str]] = {
                  "ask the user to right-click the object in OrcaSlicer's object list and use Add part or "
                  "Add negative volume"),
     "remove_part": ("Removing a part", "ask the user to right-click the part in OrcaSlicer's object list and delete it"),
+    "assign_filament": ("Setting an object's filament",
+                        "ask the user to click the filament number beside the object or part in OrcaSlicer's object list"),
     "add_primitive": ("Adding a primitive", "ask the user to right-click the empty plate and use Add primitive"),
     "align_objects": ("Aligning objects", "ask the user to select the objects and use the Align tool in OrcaSlicer"),
     "set_plate_settings": ("Changing a plate's settings",

@@ -1464,7 +1464,8 @@ async def list_objects() -> dict:
     v2.4.2-mcp.13 and later, the 0-based plate it sits on (-1 when it is off every plate). From
     v2.5.4-mcp.25 each also lists its `parts` (solid parts and negative volumes, with the index
     remove_part takes; modifiers stay under `modifiers`) and `mass`: centre of mass, volume and footprint, and how far the centre
-    of mass sits inside the footprint (negative means it overhangs the base and may tip).
+    of mass sits inside the footprint (negative means it overhangs the base and may tip). From
+    v2.5.4-mcp.26 each object and solid part has `filament`, the 1-based slot it prints with.
     """
     try:
         async with _client() as c:
@@ -1477,7 +1478,8 @@ async def list_objects() -> dict:
 async def set_object_config(object_id: int, changes: dict) -> dict:
     """Change settings for one object only, all or nothing; use set_config to change them for the whole plate.
 
-    Example: {"wall_loops": 4, "sparse_infill_density": "30%"}.
+    Example: {"wall_loops": 4, "sparse_infill_density": "30%"}. {"extruder": 2} prints the object
+    with filament 2; assign_filament does that too, and for a single part.
     """
     try:
         async with _client() as c:
@@ -3794,6 +3796,7 @@ async def check_printer_match() -> dict:
 # take only the name and drop the settings.
 
 _V25_NEED = "fork v2.5.4-mcp.25 or later"
+_V26_NEED = "fork v2.5.4-mcp.26 or later"
 
 _FACE_FILTER_DOC = (
     "Which faces: 'all' (default), 'sides' (walls), 'top' (faces pointing up), 'bottom' (faces pointing "
@@ -3828,11 +3831,11 @@ def _v25_err(e: ApiError) -> dict:
     return out
 
 
-async def _v25(cap: str, call) -> dict:
+async def _v25(cap: str, call, need: str = _V25_NEED) -> dict:
     """Run `call(c)` after checking the build has `cap`; errors read as the other object-edit tools'."""
     try:
         async with _client() as c:
-            if (missing := await _capability_missing(c, cap, _V25_NEED)) is not None:
+            if (missing := await _capability_missing(c, cap, need)) is not None:
                 return missing
             return await call(c)
     except ApiError as e:
@@ -3893,7 +3896,8 @@ async def add_part(
     center_mm: Annotated[list[float] | None, Field(min_length=3, max_length=3, description=(
         "[x, y, z] of the part's centre in plate mm (z above the bed). Default: the centre of the object."))] = None,
     settings: Annotated[dict | None, Field(description=(
-        "Settings for this part alone, as set_object_config takes them (a solid part only)."))] = None,
+        "Settings for this part alone, as set_object_config takes them (a solid part only). For its "
+        "filament use assign_filament after."))] = None,
     name: Annotated[str | None, Field(description="A name for it in the object list.")] = None,
 ) -> dict:
     """Add a box, cylinder or sphere to an object as a solid part or as a negative volume cut out of it, as the object list's Add part and Add negative volume do.
@@ -3917,6 +3921,30 @@ async def remove_part(
 ) -> dict:
     """Remove one part or negative volume from an object; an object's last solid part can't be removed. Needs the OrcaSlicer MCP build with the parts capability."""
     return await _v25("parts", lambda c: c.remove_part(object_id, index))
+
+
+@mcp.tool()
+async def assign_filament(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    filament: Annotated[int, Field(ge=0, description=(
+        "The 1-based filament slot to print with, as get_filament_slots numbers them. 0 puts a part back "
+        "to its object's filament."))],
+    part: Annotated[int | None, Field(ge=0, description=(
+        "The index of one solid part, from the object's `parts` in list_objects. Default: the whole object, "
+        "which also clears any filament set on its parts."))] = None,
+) -> dict:
+    """Choose the filament (colour) an object, or one part of it, prints with, like Change Filament in the object list; use it for "make the lid red and the body white".
+
+    paint_object colours chosen faces instead, set_layer_gcode changes filament at a height, and
+    add_filament adds a slot. Check the colours with render_plate, then slice again. Needs the
+    OrcaSlicer MCP build with the object_filament capability; on an older build
+    set_object_config with {"extruder": 2} sets a whole object's filament."""
+    if filament == 0 and part is None:
+        return {"error": "bad_filament", "detail": "filament 0 is for a part; give the object a slot number from 1."}
+    body: dict = {"filament": filament}
+    if part is not None:
+        body["part"] = part
+    return await _v25("object_filament", lambda c: c.put_object_filament(object_id, body), _V26_NEED)
 
 
 @mcp.tool()
@@ -4177,6 +4205,7 @@ _TOOL_ANNOTATIONS: dict[str, tuple[str, bool, bool]] = {
     "mesh_boolean": ("Mesh boolean", False, True),
     "add_part": ("Add part or negative volume", False, False),
     "remove_part": ("Remove part", False, True),
+    "assign_filament": ("Assign filament", False, False),
     "add_primitive": ("Add primitive object", False, False),
     "align_objects": ("Align objects", False, False),
     "set_plate_settings": ("Set plate settings", False, False),

@@ -45,6 +45,7 @@ ARGS = {
     "object_tool": {"object_id": 0, "action": "drop"},
     "mesh_boolean": {"object_id": 0, "tool_id": 1, "op": "union"},
     "add_part": {"object_id": 0, "shape": "box", "size_mm": [10, 10, 10]},
+    "assign_filament": {"object_id": 0, "filament": 1},
     "add_primitive": {"shape": "box", "size_mm": [10, 10, 10]},
     "align_objects": {"object_ids": [0, 1], "how": "x_min"},
     "set_plate_settings": {"plate": 0, "print_sequence": "by object"},

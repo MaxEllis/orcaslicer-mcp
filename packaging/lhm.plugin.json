@@ -398,6 +398,10 @@
       "description": "Remove one part or negative volume from an object; an object's last solid part can't be removed. Needs the OrcaSlicer MCP build with the parts capability."
     },
     {
+      "name": "assign_filament",
+      "description": "Choose the filament (colour) an object, or one part of it, prints with, like Change Filament in the object list; use it for \"make the lid red and the body white\"."
+    },
+    {
       "name": "add_primitive",
       "description": "Add a new object of a simple shape (box, cylinder or sphere) to the plate, like the right-click Add primitive menu; use it for a test block or as the tool of mesh_boolean."
     },

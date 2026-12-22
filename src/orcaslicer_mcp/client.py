@@ -416,6 +416,9 @@ class OrcaClient:
     async def add_part(self, obj_id: int, body: dict) -> dict:
         return await self._request("POST", f"/api/v1/objects/{obj_id}/parts", json=body)
 
+    async def put_object_filament(self, obj_id: int, body: dict) -> dict:
+        return await self._request("PUT", f"/api/v1/objects/{obj_id}/filament", json=body)
+
     async def remove_part(self, obj_id: int, index: int) -> dict:
         return await self._request("DELETE", f"/api/v1/objects/{obj_id}/parts/{index}")
 

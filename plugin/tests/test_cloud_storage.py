@@ -72,6 +72,7 @@ def test_an_orcacloud_install_waits_for_its_folder_then_starts(cloud):
     st.ready = True  # OrcaSlicer has started its networking
     assert _until(lambda: cap._service is not None)
     assert not cap._error and cap._waiting == ""
+    assert _until((folder / "connection.json").exists)  # written just after the service is set, on its thread
     assert json.loads((folder / "connection.json").read_text())["url"].endswith(f":{cap._service.port}")
     S.plater = fake_orca.Plater(S.model)  # the main window is up
     assert _status(cap) == 200

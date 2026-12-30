@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 from mcp.server.mcpserver import MCPServer, Image, Context
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 from mcp.types import ToolAnnotations
 from .config import load_config
@@ -22,6 +23,7 @@ from .plugin_text import plugin_refusal as _plugin_text, plugin_note as _plugin_
 from .errors import ApiError, Validation, NotFound, Conflict, ConfigError, OutOfRange, PLUGIN_LIMITS, UiTimeout, NotReachable
 from .models import summarize_slice, is_out_of_date, OUT_OF_DATE_NOTE
 from . import settings_schema
+from . import toolsets
 from . import placement
 from .knowledge_index import load_knowledge, search_knowledge
 from .physics_check import run_checks, CHECK_LAYERS
@@ -77,7 +79,7 @@ try:
 except Exception:  # source checkout without an installed dist
     _VERSION = "0.0.0"
 
-mcp = MCPServer("orcaslicer", instructions=SERVER_INSTRUCTIONS, version=_VERSION)
+mcp = MCPServer("orcaslicer", instructions=SERVER_INSTRUCTIONS + toolsets.instructions(), version=_VERSION)
 
 _orig_call_tool = mcp.call_tool
 
@@ -110,11 +112,54 @@ async def _call_tool_normalized(name, arguments, context=None):
         _client_mod.CLIENT_NAME[0] = label
     tool = mcp._tool_manager.get_tool(name)
     if tool is not None:
+        if toolsets.read_only() and not toolsets.runs_read_only(tool):
+            raise ToolError(f"read_only: {name} is switched off because this connector is read-only "
+                            f"({toolsets.READ_ONLY_ENV}). Tell the user what to change, and let them do it.")
         arguments, _notes = normalize_arguments(tool.parameters, arguments or {})
-    return await _orig_call_tool(name, arguments, context)
+    try:
+        return await _orig_call_tool(name, arguments, context)
+    finally:
+        await _announce_tool_change(context)
 
 
 mcp.call_tool = _call_tool_normalized
+
+
+# --- The tool list follows the OrcaSlicer that answers (toolsets.py) --------------------------
+_all_tools = mcp.list_tools
+_listed_for_plugin: bool | None = None  # what the last list was made for; None until the client has asked
+
+
+async def _list_offered_tools() -> list:
+    global _listed_for_plugin
+    if toolsets.tool_mode() != "all":
+        try:
+            async with _client() as c:
+                await c._recent_status()  # notes which OrcaSlicer answers; an unreachable one changes nothing
+        except ApiError:
+            pass
+    _listed_for_plugin = _backend_now() == "plugin"
+    return toolsets.offered(await _all_tools(), _listed_for_plugin)
+
+
+mcp.list_tools = _list_offered_tools
+
+
+async def _announce_tool_change(context) -> None:
+    """OrcaSlicer was opened, or swapped between plugin and build, after the client listed the tools: ask the client
+    to list them again. Never raises."""
+    global _listed_for_plugin
+    if context is None or _listed_for_plugin is None or toolsets.tool_mode() == "all":
+        return
+    backend = _backend_now()
+    if backend is None or (backend == "plugin") == _listed_for_plugin:
+        return
+    _listed_for_plugin = backend == "plugin"
+    try:
+        await context.session.send_tool_list_changed()  # clients that opened with initialize
+        await context.notify_tools_changed()  # 2026-07-28 clients, through subscriptions/listen
+    except Exception:  # noqa: BLE001 - a notification never decides the reply
+        pass
 
 
 # --- Changes the user made by hand, passed on in tool replies -------------------------
@@ -4309,7 +4354,7 @@ def _hide_windows_console() -> None:
 
 def main() -> None:
     _hide_windows_console()
-    for w in allow_override_warnings():
+    for w in allow_override_warnings() + toolsets.warnings():
         print(w, file=sys.stderr)  # stdout carries the MCP protocol; stderr reaches the client log
     import anyio
     anyio.run(run_stdio, mcp._lowlevel_server)

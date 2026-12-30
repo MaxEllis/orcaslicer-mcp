@@ -40,7 +40,7 @@ def summarize(description: str, limit: int = MAX_CHARS) -> str:
 def listing_tools() -> list[dict]:
     from orcaslicer_mcp import server
 
-    tools = asyncio.run(server.mcp.list_tools())
+    tools = asyncio.run(server._all_tools())
     return [{"name": t.name, "description": summarize(t.description or "")} for t in tools]
 
 

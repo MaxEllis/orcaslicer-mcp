@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 
 import anyio
+from mcp.server import NotificationOptions
 from mcp.server.stdio import stdio_server
 from mcp.shared.message import SessionMessage
 from mcp_types.jsonrpc import ErrorData, JSONRPCError, JSONRPCRequest
@@ -80,7 +81,7 @@ async def refuse_probes_until_first_request(read_stream, forward_send, write_str
 async def run_stdio(lowlevel_server) -> None:
     """Serve `lowlevel_server` over stdio, keeping handshake-era clients connected."""
     async with stdio_server() as (read_stream, write_stream):
-        options = lowlevel_server.create_initialization_options()
+        options = lowlevel_server.create_initialization_options(NotificationOptions(tools_changed=True))
         if protocol_mode() == "auto":
             await lowlevel_server.run(read_stream, write_stream, options)
             return

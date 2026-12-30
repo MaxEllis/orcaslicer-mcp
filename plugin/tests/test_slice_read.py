@@ -79,13 +79,14 @@ def test_slice_folder_on_windows_has_no_user_folder():
 
 
 def test_in_slice_folder():
+    import posixpath
     folders = ["/tmp/orcaslicer_1000/orcaslicer_model"]
     inside = "/tmp/orcaslicer_1000/orcaslicer_model/Tue_Nov_10/10_51_04#1#44/Metadata/.1.0.gcode"
-    assert mod.in_slice_folder(inside, folders)
-    assert not mod.in_slice_folder("/tmp/orcaslicer_1000/orcaslicer_model_x/a.gcode", folders)
-    assert not mod.in_slice_folder("/tmp/orcaslicer_1000/orcaslicer_model/../secret.gcode", folders)
-    assert not mod.in_slice_folder("relative/a.gcode", folders)
-    assert not mod.in_slice_folder(inside, [])
+    assert mod.in_slice_folder(inside, folders, posixpath)
+    assert not mod.in_slice_folder("/tmp/orcaslicer_1000/orcaslicer_model_x/a.gcode", folders, posixpath)
+    assert not mod.in_slice_folder("/tmp/orcaslicer_1000/orcaslicer_model/../secret.gcode", folders, posixpath)
+    assert not mod.in_slice_folder("relative/a.gcode", folders, posixpath)
+    assert not mod.in_slice_folder(inside, [], posixpath)
 
 
 def test_registers_read_access_to_the_slice_folder(monkeypatch):
@@ -372,7 +373,7 @@ def test_your_slice_is_served(live, folder):
     assert body["stats"]["estimated_time_seconds"] == 402.0 and body["stats"]["filament_used_g"] == 6.97
     assert body["warnings"] == [] and "warnings" in body["message"]
     code, ctype, data = raw(live, "/api/v1/gcode")
-    assert code == 200 and ctype.startswith("text/plain") and data.decode() == open(path).read()
+    assert code == 200 and ctype.startswith("text/plain") and data == open(path, "rb").read()
     _, st = call(live, "GET", "/api/v1/status")
     assert st["slice_result_valid"] is True
 

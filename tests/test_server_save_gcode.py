@@ -192,6 +192,7 @@ async def test_save_gcode_falls_back_to_home_dotfolder_when_no_outcomes_dir(monk
     monkeypatch.delenv("PRINT_OUTCOMES_DIR", raising=False)
     monkeypatch.setattr(oc, "DEFAULT_DIR", tmp_path / ".orcaslicer-mcp" / "outcomes")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # home on Windows
     monkeypatch.setenv("ORCA_API_TOKEN", "tok"); monkeypatch.setenv("ORCA_API_URL", B)
     _routes()
 
@@ -218,6 +219,7 @@ async def test_whitespace_only_outcomes_dir_counts_as_unset(monkeypatch, tmp_pat
     monkeypatch.setenv("PRINT_OUTCOMES_DIR", "   ")
     monkeypatch.setattr(oc, "DEFAULT_DIR", tmp_path / ".orcaslicer-mcp" / "outcomes")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # home on Windows
     monkeypatch.setenv("ORCA_API_TOKEN", "tok"); monkeypatch.setenv("ORCA_API_URL", B)
     _routes()
 
@@ -226,7 +228,7 @@ async def test_whitespace_only_outcomes_dir_counts_as_unset(monkeypatch, tmp_pat
     assert out["outcome_recorded"] is True
     assert (tmp_path / ".orcaslicer-mcp" / "gcode" / "w.gcode").exists()
     assert (tmp_path / ".orcaslicer-mcp" / "outcomes" / "outcomes.db").exists()
-    assert not (tmp_path / "   ").exists()
+    assert "   " not in [p.name for p in tmp_path.iterdir()]  # exists() is true on Windows, which drops the spaces
 
 
 @respx.mock

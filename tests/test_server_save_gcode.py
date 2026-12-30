@@ -228,7 +228,7 @@ async def test_whitespace_only_outcomes_dir_counts_as_unset(monkeypatch, tmp_pat
     assert out["outcome_recorded"] is True
     assert (tmp_path / ".orcaslicer-mcp" / "gcode" / "w.gcode").exists()
     assert (tmp_path / ".orcaslicer-mcp" / "outcomes" / "outcomes.db").exists()
-    assert not (tmp_path / "   ").exists()
+    assert "   " not in [p.name for p in tmp_path.iterdir()]  # exists() is true on Windows, which drops the spaces
 
 
 @respx.mock

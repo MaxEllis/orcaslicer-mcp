@@ -2,14 +2,12 @@
 # One-call orcaslicer-mcp release. Proven by hand 5x (0.1.1-0.1.6); this is that ladder.
 # Needs: a dated CHANGELOG [VER] section and a released plugin-v<LATEST_PLUGIN_VERSION> (both checked first).
 #
-#   UV_PUBLISH_TOKEN=pypi-... scripts/cut-release.sh 0.1.7
+#   scripts/cut-release.sh 0.1.7
 #
-# The token must be project-scoped and must arrive out-of-band (Taildrop a plain
-# .token file) - never paste it into a chat or commit it.
+# No PyPI token: pushing the tag starts .github/workflows/publish-pypi.yml, which PyPI trusts through GitHub OIDC.
 set -euo pipefail
 VER="${1:?version, e.g. 0.1.7}"
 cd "$(dirname "$0")/.."
-: "${UV_PUBLISH_TOKEN:?set UV_PUBLISH_TOKEN (project-scoped PyPI token)}"
 
 echo "== 0/8 release notes and plugin file (checked before anything is published) =="
 WORK=$(mktemp -d)
@@ -60,25 +58,36 @@ env -u ORCA_API_TOKEN -u ORCA_API_URL VIRTUAL_ENV= timeout 180 \
   || { echo "FAIL: wheel does not import on a clean install (the mcp<2 class of bug)" >&2; exit 1; }
 echo "   clean import OK"
 
-echo "== 4/8 publish to PyPI =="
-uv publish
-
-echo "== 5/8 commit + tag =="
+echo "== 4/8 commit + tag (the tag starts the PyPI publish) =="
 git add pyproject.toml packaging/server.json packaging/mcpb/manifest.json packaging/lhm.plugin.json uv.lock
 git commit -m "chore: release $VER" || echo "   (nothing to commit)"
 git tag "v$VER"
-# PyPI already has $VER here, so a failed push cannot be fixed by running the script again. GitHub answered one push
+# The commit and tag exist here, so a failed push cannot be fixed by running the script again. GitHub answered one push
 # with a 500 (0.1.29, 2026-11-25) and took it 30 s later: try three times before stopping.
 for wait in 0 10 30; do
   sleep "$wait"
   git push origin HEAD "v$VER" && break
   if [ "$wait" = 30 ]; then
-    echo "FAIL: the push failed 3 times and PyPI already has $VER: do not rerun this script. Push by hand" >&2
-    echo "      (git push origin HEAD v$VER), then do steps 6-8 below by hand." >&2
+    echo "FAIL: the push failed 3 times and v$VER is already tagged here: do not rerun this script. Push by hand" >&2
+    echo "      (git push origin HEAD v$VER), then do steps 5-8 below by hand." >&2
     exit 1
   fi
   echo "   push failed, trying again"
 done
+
+echo "== 5/8 wait for PyPI =="
+# The MCP registry checks PyPI for $VER when the GitHub release appears, so the release waits for this.
+RUN=
+for _ in $(seq 12); do
+  RUN=$(gh run list -w publish-pypi.yml -b "v$VER" -L 1 --json databaseId -q '.[].databaseId' || true)
+  [ -n "$RUN" ] && break
+  sleep 5
+done
+if [ -z "$RUN" ] || ! gh run watch "$RUN" --exit-status; then
+  echo "FAIL: publish-pypi.yml did not publish $VER: do not rerun this script. See gh run view ${RUN:-} --log-failed," >&2
+  echo "      fix it, gh run rerun ${RUN:-<id>} --failed, then do steps 6-8 below by hand." >&2
+  exit 1
+fi
 
 echo "== 6/8 pack the Claude Desktop extension =="
 npx --yes @anthropic-ai/mcpb pack packaging/mcpb "orcaslicer-mcp-$VER.mcpb"

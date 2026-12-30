@@ -92,8 +92,8 @@ def estimate_summary(jobs: list[dict]) -> str | None:
 
 
 async def _verdicts(client) -> dict:
-    """{job id: verdict} as klipper-mcp keeps them in Moonraker's database (record_verdict and the buttons on
-    its phone note). The outcome store is one machine's file, so a verdict given on another machine reaches
+    """{job id: verdict} as klipper-mcp keeps them in Moonraker's database (its record_verdict).
+    The outcome store is one machine's file, so a verdict given on another machine reaches
     this one through the printer. Optional: any problem only means no verdicts."""
     try:
         value = ((await client.database_item("klipper_mcp", "verdicts")) or {}).get("value")

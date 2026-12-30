@@ -281,3 +281,21 @@ async def test_a_missing_history_component_says_how_to_enable_it(monkeypatch, tm
     assert out["error"] == "protocol_error"
     assert out["hint"] == ("Moonraker versions before 0.9 need a [history] section in moonraker.conf; "
                            "add one and restart Moonraker.")
+
+
+@respx.mock
+async def test_history_brings_verdicts_over_from_the_printers_database(monkeypatch, tmp_path):
+    # klipper-mcp on another machine stored them there; this machine's store has never seen them
+    _env(monkeypatch, tmp_path)
+    history_routes([JOB_ERR, JOB_OK])
+    db = respx.get(url__startswith=f"{P}/server/database/item").mock(return_value=httpx.Response(200, json={
+        "result": {"namespace": "klipper_mcp", "key": "verdicts",
+                   "value": {JOB_OK["job_id"]: "warped at the corners", "GONE": "good", JOB_ERR["job_id"]: 7}}}))
+    out = await srv.list_print_history(5)
+    assert dict(db.calls.last.request.url.params) == {"namespace": "klipper_mcp", "key": "verdicts"}
+    by_file = {j["file"]: j["verdict"] for j in out["jobs"]}
+    assert by_file == {JOB_OK["filename"]: "warped at the corners", JOB_ERR["filename"]: None}
+    assert oc.recall(model_name=JOB_OK["filename"][:-6], limit=1)[0]["human_verdict"] == "warped at the corners"
+    db.mock(return_value=httpx.Response(404, json={"error": {"code": 404, "message": "Namespace not found"}}))
+    out = await srv.list_print_history(5)                       # no namespace yet: the stored verdict stays
+    assert {j["file"]: j["verdict"] for j in out["jobs"]} == by_file and "store_error" not in out

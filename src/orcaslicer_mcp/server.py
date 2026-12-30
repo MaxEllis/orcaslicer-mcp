@@ -3717,7 +3717,8 @@ async def list_print_history(limit: int = 10) -> dict:
     slicer's estimate, filament used, and for failed or stopped jobs the printer's own reason
     while its console still holds it. `summary` says how the slicer's time estimates compare
     with reality once there are a few finished prints. Also copies those jobs into the local
-    outcome store (safe to repeat), so recall_prints can learn from them. Klipper printers only.
+    outcome store (safe to repeat), so recall_prints can learn from them, with the `verdict` the user
+    gave each print through klipper-mcp, when the printer holds one. Klipper printers only.
     `limit` is capped at 50.
     """
     return await _with_printer(

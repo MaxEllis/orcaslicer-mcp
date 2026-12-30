@@ -10,6 +10,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Added
 - A finished slice warns when the same objects were printed before and it went wrong. `slice_and_wait`, `get_slice_status` and `apply_and_slice` give `past_failures`: how many past prints of this plate failed, what happened to the latest (your verdict, or the printer's reason for a cancelled or failed job), and which settings changed since. A print you marked good never counts. It reads the outcome store that `save_gcode` and `list_print_history` fill, and says nothing without one.
 - `apply_and_slice` gives the `forecast` too.
+- `list_print_history` brings over the verdicts klipper-mcp keeps on the printer (`record_verdict` and the buttons on its phone note), so a verdict given on another computer reaches this one's outcome store. Each job has `verdict`.
 
 ## [0.1.33] - 2026-12-22
 `assign_filament` needs the OrcaSlicer MCP build v2.5.4-mcp.26 or later.

@@ -56,7 +56,8 @@ def shape_job(job: dict, reason: str | None, row: dict | None) -> dict:
     return {
         "file": job.get("filename"),
         "job_id": job.get("job_id"),
-        "ended_at": datetime.datetime.fromtimestamp(end).astimezone().isoformat(timespec="minutes") if end else None,
+        # From UTC: Windows refuses a local time near 1970, which a printer without a clock reports.
+        "ended_at": datetime.datetime.fromtimestamp(end, datetime.timezone.utc).astimezone().isoformat(timespec="minutes") if end else None,
         "result": result,
         "status": job.get("status"),
         "print_duration_s": None if actual is None else int(round(actual)),

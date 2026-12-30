@@ -192,6 +192,7 @@ async def test_save_gcode_falls_back_to_home_dotfolder_when_no_outcomes_dir(monk
     monkeypatch.delenv("PRINT_OUTCOMES_DIR", raising=False)
     monkeypatch.setattr(oc, "DEFAULT_DIR", tmp_path / ".orcaslicer-mcp" / "outcomes")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # home on Windows
     monkeypatch.setenv("ORCA_API_TOKEN", "tok"); monkeypatch.setenv("ORCA_API_URL", B)
     _routes()
 
@@ -218,6 +219,7 @@ async def test_whitespace_only_outcomes_dir_counts_as_unset(monkeypatch, tmp_pat
     monkeypatch.setenv("PRINT_OUTCOMES_DIR", "   ")
     monkeypatch.setattr(oc, "DEFAULT_DIR", tmp_path / ".orcaslicer-mcp" / "outcomes")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # home on Windows
     monkeypatch.setenv("ORCA_API_TOKEN", "tok"); monkeypatch.setenv("ORCA_API_URL", B)
     _routes()
 

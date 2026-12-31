@@ -104,8 +104,12 @@ class Builtin:
     async def _dismiss_notice(self) -> bool:
         """Close a notice that only has an OK button (slice warnings pop up as one). A question is left alone."""
         dialogs = (await self._once("app_state", {})).get("dialogs") or []
-        if not dialogs or any([b.get("label") for b in d.get("buttons") or []] != ["OK"] for d in dialogs):
+        if not dialogs:
             return False
+        if any([b.get("label") for b in d.get("buttons") or []] != ["OK"] for d in dialogs):
+            asked = " ".join(str(dialogs[0].get("message") or dialogs[0].get("title") or "").split())
+            raise BuiltinError(f"OrcaSlicer is waiting for an answer in its window: {asked} Ask the user to answer "
+                               "it there, then try again.", "dialog_open")
         await self._once("dialog_answer", {"button": "OK"})
         return True
 

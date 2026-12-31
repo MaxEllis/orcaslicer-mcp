@@ -22,6 +22,11 @@ class FakeOrca:
         self.lose_slice_reply = False
         self.slow_job = False
         self.notice = False  # an OK-only dialog is open, as after a slice with warnings
+        self.question = False  # a Yes/No dialog is open
+        self.objects = [{"id": 5, "index": 0, "name": "cube.stl", "instances": [{"offset": [1, 2, 3], "rotation_deg": [90, 0, 0]}],
+                         "bbox": {"min": [0, 0, 0], "max": [20, 20, 20], "size": [20, 20, 20]}}]
+        self.plates = 1
+        self.presets = ["Q", "mine"]
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["Authorization"] == "Bearer tok"
@@ -29,7 +34,7 @@ class FakeOrca:
         name, args = body["params"]["name"], body["params"]["arguments"]
         self.calls.append((name, args))
         try:
-            if self.notice and name not in ("app_state", "dialog_answer"):
+            if (self.notice or self.question) and name not in ("app_state", "dialog_answer"):
                 raise RuntimeError("A modal dialog is open; answer it first (widget_list, dialog_answer)")
             reply, error = getattr(self, name)(args), False
         except RuntimeError as e:
@@ -41,7 +46,61 @@ class FakeOrca:
     def app_state(self, a):
         return {"tab": "prepare", "notifications": [], "version": "02.08.01.55", "objects": 1, "slicing": False,
                 "presets": {"printer": "P", "process": "Q", "filaments": ["F"]},
-                "dialogs": [{"buttons": [{"label": "OK"}]}] if self.notice else []}
+                "dialogs": [{"buttons": [{"label": "OK"}]}] if self.notice else
+                [{"message": "Restore them?", "buttons": [{"label": "Yes"}, {"label": "No"}]}] if self.question else []}
+
+    def project_import(self, a):
+        self.objects.append({"id": 6, "index": 1, "name": Path(a["paths"][0]).name, "instances": [{}]})
+        return {"added": 1, "names": [o["name"] for o in self.objects], "objects": len(self.objects)}
+
+    def object_delete(self, a):
+        self.objects = [o for o in self.objects if o["id"] not in a["object_ids"]]
+        return {"object_count": len(self.objects)}
+
+    def object_set_instances(self, a):
+        return {"count": 2}
+
+    def object_transform(self, a):
+        return {"offset": [9, 9, 9], "scale": a.get("scale", [1, 1, 1]), "plate": a.get("plate", 0)}
+
+    def object_arrange(self, a):
+        return {"off_plate": [], "plates": self.plates}
+
+    def object_auto_orient(self, a):
+        return {"rotations": [{"object": 0, "rotation_deg": [180, 0, 0]}], "ids": a["object_ids"]}
+
+    def plate_add(self, a):
+        self.plates += 1
+        return {"plate": self.plates - 1, "current": self.plates - 1, "plates": [{}] * self.plates}
+
+    def plate_select(self, a):
+        return {"plate": a["plate"]}
+
+    def plate_delete(self, a):
+        self.plates -= 1
+        return {"current": 0, "plates": [{}] * self.plates}
+
+    def plate_rename(self, a):
+        return {"name": a["name"]}
+
+    def preset_list(self, a):
+        return {"items": [{"name": n, "system": n == "Q"} for n in self.presets] if a["type"] == "process" else []}
+
+    def preset_select(self, a):
+        if a.get("preset_changes") != "discard" and "filament_slot" not in a:
+            return {"status": "blocked_by_dialog", "job": "j9", "dialogs": [{"message": "Keep changes?"}]}
+        return {"selected": a["name"]}
+
+    def preset_save(self, a):
+        self.presets.append(a["name"])
+        return {"name": a["name"]}
+
+    def preset_delete(self, a):
+        self.presets.remove(a["name"])
+        return {}
+
+    def filament_list(self, a):
+        return {"filaments": [{"filament_slot": 1, "preset": "F", "type": "PLA", "colour": "#fff"}]}
 
     def settings_list(self, a):
         values = self.now if a["type"] == "process" else {"machine_start_gcode": "G28"} if a["type"] == "printer" else {}
@@ -102,10 +161,12 @@ class FakeOrca:
         return {"export": "ok", "path": a["path"]}
 
     def object_list(self, a):
+        if a.get("detail"):
+            return {"plates": [{"index": 0, "objects": self.objects}]}
         return {"plates": [{"objects": [{"name": "cube.stl", "instances": [0, 1]}]}]}
 
     def plate_list(self, a):
-        return {"items": [{"current": True, "sliced": self.sliced, "curr_bed_type": "Textured PEI Plate", "print_sequence": "by layer",
+        return {"items": [{"index": 0, "current": True, "sliced": self.sliced, "curr_bed_type": "Textured PEI Plate", "print_sequence": "by layer",
                            "spiral_mode": False}]}
 
 
@@ -188,7 +249,7 @@ async def test_the_existing_tools_run_on_the_builtin_server(monkeypatch):
     assert (await srv.get_slice_breakdown())["roles"][0]["role"] == "Outer wall"
     assert (await srv.set_config(changes={"layer_height": None}))["reverted"] == ["layer_height"]
     assert orca.now["layer_height"] == "0.2" and orca.now["wall_loops"] == "2"
-    assert "not available" in (await srv.list_plates())["error"]
+    assert "not available" in (await srv.list_recent_projects())["error"]
 
 
 @respx.mock
@@ -207,3 +268,47 @@ async def test_a_notice_with_only_ok_is_closed_and_the_call_goes_on(monkeypatch)
     orca.sliced = orca.notice = True
     assert (await srv.get_gcode())["bytes"] == len(CUBE)
     assert ("dialog_answer", {"button": "OK"}) in orca.calls
+
+
+@respx.mock
+async def test_models_and_plates_on_the_builtin_server(monkeypatch):
+    orca = _fake(monkeypatch)
+    (o,) = (await srv.list_objects())["objects"]
+    assert o["id"] == 5 and o["bbox_max"] == [20, 20, 20] and round(o["transform"]["rotation"][0]) == 90
+    assert (await srv.load_model("/m/tee.stl"))["object_count"] == 2
+    assert (await srv.duplicate_object(5))["instances"] == 2
+    await srv.transform_object(5, translate=[1, 0, 0], scale=[2, 2, 2])
+    moves = [a for n, a in orca.calls if n == "object_transform"]
+    assert moves == [{"object_id": 5, "translate": [1, 0, 0]}, {"object_id": 5, "scale": [2, 2, 2], "mode": "absolute"}]
+    assert (await srv.auto_orient())["started"] and orca.calls[-1][1] == {"object_ids": [5, 6]}
+    assert (await srv.arrange_plate())["started"] and (await srv.get_job_status()) == {"idle": True}
+    assert (await srv.add_plate(select=False)) == {"index": 1, "count": 2, "current": 0}
+    assert (await srv.move_object_to_plate(6, 1))["plate"] == 1
+    assert (await srv.rename_plate(1, "two"))["name"] == "two"
+    plates = await srv.list_plates()
+    assert plates["current"] == 0 and plates["plates"][0]["objects"][0] == {"id": 5, "name": "cube.stl"}
+    assert (await srv.delete_plate(1))["count"] == 1
+    assert (await srv.delete_object(6))["object_count"] == 1
+
+
+@respx.mock
+async def test_presets_on_the_builtin_server(monkeypatch):
+    orca = _fake(monkeypatch)
+    assert (await srv.list_presets(type="print")) == {
+        "print": [{"name": "Q", "system": True, "visible": True, "selected": True},
+                  {"name": "mine", "system": False, "visible": True, "selected": False}], "hidden_system": 0}
+    assert (await srv.select_preset("print", "mine"))["selected"]
+    assert orca.calls[-1][1]["preset_changes"] == "discard"
+    assert (await srv.select_preset("filament", "F", slot=1))["selected"] and orca.calls[-1][1]["filament_slot"] == 1
+    assert (await srv.save_preset("print", "draft"))["saved"] and "draft" in orca.presets
+    assert (await srv.delete_preset("print", "Q"))["error"].startswith("preset_selected")
+    assert (await srv.delete_preset("print", "draft"))["deleted"] and "draft" not in orca.presets
+
+
+@respx.mock
+async def test_a_question_left_open_in_the_window_is_reported_not_answered(monkeypatch):
+    orca = _fake(monkeypatch)
+    orca.question = True
+    out = await srv.list_plates()
+    assert "waiting for an answer in its window: Restore them?" in out["error"]
+    assert not any(n == "dialog_answer" for n, _ in orca.calls)

@@ -26,6 +26,7 @@ async def test_delete_object_needs_m4b(monkeypatch):
 @respx.mock
 async def test_transform_object_composes_body(monkeypatch):
     _env(monkeypatch)
+    respx.get("http://x:13130/api/v1/objects").mock(return_value=httpx.Response(200, json={"objects": []}))
     route = respx.post("http://x:13130/api/v1/objects/7/transform").mock(
         return_value=httpx.Response(200, json={"id": 7, "transform": {"offset": [10, 0, 0]}}))
     out = await srv.transform_object(7, translate=[10, 0, 0], scale=[2, 2, 2])

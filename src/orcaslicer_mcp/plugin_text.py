@@ -25,6 +25,8 @@ _ACTIONS: dict[str, tuple[str, str]] = {
     "slice_and_wait": ("Slicing", _SLICE),
     "apply_and_slice": ("Slicing", _SLICE),
     "compare_slices": ("Comparing slices", "change one setting at a time and " + _SLICE),
+    "compare_orientations": ("Trying a part several ways up", "ask the user to press Auto orient in OrcaSlicer's "
+                             "toolbar above the plate, then " + _SLICE),
     "compare_settings": ("Comparing slices", "change one setting at a time and " + _SLICE),
     "get_slice_status": ("Reading slice results", _SLICE),
     "get_slice_warnings": ("Reading slice warnings",

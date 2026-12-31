@@ -52,9 +52,11 @@ def _isolate_printer_state(monkeypatch, tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def _fresh_status_cache():
-    """The sensitive-key decision keeps /status for a few seconds per address; no test may
-    inherit another test's answer."""
+    """The sensitive-key decision keeps /status for a few seconds per address, and the tool list
+    follows the backend last seen there; no test may inherit another test's answer."""
     from orcaslicer_mcp import client
     client._STATUS_SEEN.clear()
+    client._BACKENDS.clear()
     yield
     client._STATUS_SEEN.clear()
+    client._BACKENDS.clear()

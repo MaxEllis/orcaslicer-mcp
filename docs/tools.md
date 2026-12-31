@@ -1,6 +1,6 @@
 # Tools
 
-94 tools, plus three ready-made prompts (`slice-a-model`, `optimize-print-time`, `edit-preset-safely`) and the settings reference as MCP resources.
+95 tools, plus three ready-made prompts (`slice-a-model`, `optimize-print-time`, `edit-preset-safely`) and the settings reference as MCP resources.
 
 | | | |
 |---|---|---|
@@ -19,6 +19,26 @@
 | **Learning from prints** | Record each slice with its settings, match it to how the print turned out, and recall that next time. | `recall_prints` `remember` |
 
 The rest: `get_status`, `get_job_status` and `watch_events` report on OrcaSlicer and what it is doing; `get_printer_slots` reads the printer's filament trays (a Bambu Lab printer's AMS through OrcaSlicer's own connection, or an Elegoo Centauri Carbon 2's CANVAS) and `get_filament_slot_mapping` says which tray each filament of the plate will print from and whether it holds what the slot's preset says; `set_filament_slot_mapping` sets that mapping on the CANVAS.
+
+## Which tools are offered
+
+The connector lists the tools the connected OrcaSlicer can serve: all 95 with the OrcaSlicer MCP build, 28 with the plugin. If you switch between the two while your AI app is open, the connector asks the app to read the list again; restart the app if it doesn't. Two settings change this:
+
+- `ORCA_MCP_TOOLS=core` offers a short list, enough to load a model, tune it, slice it and judge the result. `ORCA_MCP_TOOLS=all` offers every tool, also those the plugin can't run.
+- `ORCA_MCP_READ_ONLY=1` lets the assistant look but not touch. Tools that change settings, models, presets, files or notes are switched off, and so is slicing. It guards this connector only: an assistant that can run its own programs could still reach OrcaSlicer without it.
+
+Set them in the `env` part of the connector's entry in your AI app, or in the Claude Desktop extension's settings.
+
+What each list costs the model when an app sends all of it, measured with `scripts/measure_tool_list.py` on 31 December 2026. Tokens are characters divided by four, so treat them as a rough guide.
+
+| List | Tools | Characters | Tokens, about |
+|---|---|---|---|
+| Build | 95 | 112,383 | 28,100 |
+| Build, `core` | 26 | 34,670 | 8,700 |
+| Build, read-only | 34 | 35,913 | 9,000 |
+| Plugin | 28 | 30,697 | 7,700 |
+| Plugin, `core` | 18 | 23,110 | 5,800 |
+| Plugin, read-only | 23 | 22,112 | 5,500 |
 
 ## What the assistant sees
 

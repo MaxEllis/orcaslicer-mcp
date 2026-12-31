@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 from mcp.server.mcpserver import MCPServer, Image, Context
+from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 from mcp.types import ToolAnnotations
 from .config import load_config
@@ -22,6 +23,7 @@ from .plugin_text import plugin_refusal as _plugin_text, plugin_note as _plugin_
 from .errors import ApiError, Validation, NotFound, Conflict, ConfigError, OutOfRange, PLUGIN_LIMITS, UiTimeout, NotReachable
 from .models import summarize_slice, is_out_of_date, OUT_OF_DATE_NOTE
 from . import settings_schema
+from . import toolsets
 from . import placement
 from .knowledge_index import load_knowledge, search_knowledge
 from .physics_check import run_checks, CHECK_LAYERS
@@ -39,6 +41,7 @@ from . import retraction_load as _retraction
 from . import forecast as _forecast
 from . import builtin as _builtin
 from .builtin_client import BuiltinClient
+from . import past_failures as _past_failures
 from .printer import target as _ptarget
 from .printer import wait as _pwait
 from .printer import history as _phistory
@@ -79,7 +82,7 @@ try:
 except Exception:  # source checkout without an installed dist
     _VERSION = "0.0.0"
 
-mcp = MCPServer("orcaslicer", instructions=SERVER_INSTRUCTIONS, version=_VERSION)
+mcp = MCPServer("orcaslicer", instructions=SERVER_INSTRUCTIONS + toolsets.instructions(), version=_VERSION)
 
 _orig_call_tool = mcp.call_tool
 
@@ -112,11 +115,54 @@ async def _call_tool_normalized(name, arguments, context=None):
         _client_mod.CLIENT_NAME[0] = label
     tool = mcp._tool_manager.get_tool(name)
     if tool is not None:
+        if toolsets.read_only() and not toolsets.runs_read_only(tool):
+            raise ToolError(f"read_only: {name} is switched off because this connector is read-only "
+                            f"({toolsets.READ_ONLY_ENV}). Tell the user what to change, and let them do it.")
         arguments, _notes = normalize_arguments(tool.parameters, arguments or {})
-    return await _orig_call_tool(name, arguments, context)
+    try:
+        return await _orig_call_tool(name, arguments, context)
+    finally:
+        await _announce_tool_change(context)
 
 
 mcp.call_tool = _call_tool_normalized
+
+
+# --- The tool list follows the OrcaSlicer that answers (toolsets.py) --------------------------
+_all_tools = mcp.list_tools
+_listed_for_plugin: bool | None = None  # what the last list was made for; None until the client has asked
+
+
+async def _list_offered_tools() -> list:
+    global _listed_for_plugin
+    if toolsets.tool_mode() != "all":
+        try:
+            async with _client() as c:
+                await c._recent_status()  # notes which OrcaSlicer answers; an unreachable one changes nothing
+        except ApiError:
+            pass
+    _listed_for_plugin = _backend_now() == "plugin"
+    return toolsets.offered(await _all_tools(), _listed_for_plugin)
+
+
+mcp.list_tools = _list_offered_tools
+
+
+async def _announce_tool_change(context) -> None:
+    """OrcaSlicer was opened, or swapped between plugin and build, after the client listed the tools: ask the client
+    to list them again. Never raises."""
+    global _listed_for_plugin
+    if context is None or _listed_for_plugin is None or toolsets.tool_mode() == "all":
+        return
+    backend = _backend_now()
+    if backend is None or (backend == "plugin") == _listed_for_plugin:
+        return
+    _listed_for_plugin = backend == "plugin"
+    try:
+        await context.session.send_tool_list_changed()  # clients that opened with initialize
+        await context.notify_tools_changed()  # 2026-07-28 clients, through subscriptions/listen
+    except Exception:  # noqa: BLE001 - a notification never decides the reply
+        pass
 
 
 # --- Changes the user made by hand, passed on in tool replies -------------------------
@@ -1037,20 +1083,25 @@ async def slice() -> dict:
         return _err(e)
 
 
-async def _with_forecast(c, result: dict) -> dict:
-    """A finished slice also says how long it will really take on this printer, when the outcome store has
-    enough past prints to judge (forecast.py). Optional: any problem only leaves it out."""
-    est = (result.get("stats") or {}).get("estimated_time_seconds")
-    if result.get("state") != "done" or not est or not _outcomes.is_available():
+async def _with_memory(c, result: dict) -> dict:
+    """A finished slice also says what the outcome store knows: `forecast`, how long it will really take on
+    this printer when there are enough past prints to judge (forecast.py), and `past_failures`, when this
+    plate's geometry was printed before and it went wrong (past_failures.py). Optional: any problem only
+    leaves them out."""
+    if result.get("state") != "done" or not _outcomes.is_available():
         return result
+    est = (result.get("stats") or {}).get("estimated_time_seconds")
     try:
-        status = await c.get_status()
-        printer = _ptarget.printer_id((status.get("presets") or {}).get("printer"))
-        fc = _forecast.time_forecast(est, status.get("app_version"), printer)
+        if est:
+            status = await c.get_status()
+            printer = _ptarget.printer_id((status.get("presets") or {}).get("printer"))
+            if fc := _forecast.time_forecast(est, status.get("app_version"), printer):
+                result["forecast"] = fc
+        failed, total = _past_failures.find((await c.get_objects()).get("objects") or [])
+        if failed:
+            result["past_failures"] = _past_failures.describe(failed, total, await c.get_config(None))
     except Exception:  # noqa: BLE001
-        fc = None
-    if fc:
-        result["forecast"] = fc
+        pass
     return result
 
 
@@ -1067,7 +1118,12 @@ async def get_slice_status() -> dict:
 
     When the outcome store holds enough finished prints, `forecast` says how long this slice will
     really take from start to finish on this printer (OrcaSlicer's estimate corrected by how past
-    prints compared with theirs, per OrcaSlicer version when possible); relay its summary."""
+    prints compared with theirs, per OrcaSlicer version when possible); relay its summary.
+    `past_failures` appears when this plate's objects were printed before and it went wrong (your
+    verdict, or a cancelled or failed job): tell the user its summary before they print, and
+    which settings changed since.
+
+    Neither is given for a slice that is not done."""
     try:
         async with _client() as c:
             st = await c.slice_status()
@@ -1077,7 +1133,7 @@ async def get_slice_status() -> dict:
                     valid = (await c.get_status()).get("slice_result_valid")
                 except Exception:  # noqa: BLE001 - only decides the out-of-date note
                     pass
-            return await _with_forecast(c, summarize_slice(st, valid))
+            return await _with_memory(c, summarize_slice(st, valid))
     except ApiError as e:
         return _err(e)
 
@@ -1167,7 +1223,7 @@ async def slice_and_wait(
 
     If the plate is already sliced and unchanged, it returns the existing result without
     re-slicing. With enough recorded prints, `forecast` says how long it will really take on this
-    printer (see get_slice_status).
+    printer, and `past_failures` warns when this plate went wrong before (see get_slice_status).
 
     This is the usual way to slice when you want the outcome immediately. For a non-blocking
     start, use slice then poll get_slice_status; to sweep one setting across values, use
@@ -1179,8 +1235,8 @@ async def slice_and_wait(
             except Validation as e:
                 return await _slice_err(c, e)
             if started.get("already_valid"):
-                return await _with_forecast(c, summarize_slice(await c.slice_status()))
-            return await _with_forecast(c, summarize_slice(await _wait_for_slice(c, timeout)))
+                return await _with_memory(c, summarize_slice(await c.slice_status()))
+            return await _with_memory(c, summarize_slice(await _wait_for_slice(c, timeout)))
     except ApiError as e:
         return _err(e)
 
@@ -1213,7 +1269,7 @@ async def apply_and_slice(
                         "errors": applied.get("errors", {}), "result": await _slice_err(c, e)}
             if not started.get("already_valid"):
                 await _wait_for_slice(c, 300)
-            result = summarize_slice(await c.slice_status())
+            result = await _with_memory(c, summarize_slice(await c.slice_status()))
             return {"applied": applied.get("applied", []),
                     "errors": applied.get("errors", {}), "result": result}
     except ApiError as e:
@@ -3762,7 +3818,8 @@ async def list_print_history(limit: int = 10) -> dict:
     slicer's estimate, filament used, and for failed or stopped jobs the printer's own reason
     while its console still holds it. `summary` says how the slicer's time estimates compare
     with reality once there are a few finished prints. Also copies those jobs into the local
-    outcome store (safe to repeat), so recall_prints can learn from them. Klipper printers only.
+    outcome store (safe to repeat), so recall_prints can learn from them, with the `verdict` the user
+    gave each print through klipper-mcp, when the printer holds one. Klipper printers only.
     `limit` is capped at 50.
     """
     return await _with_printer(
@@ -4365,7 +4422,7 @@ def _hide_windows_console() -> None:
 
 def main() -> None:
     _hide_windows_console()
-    for w in allow_override_warnings():
+    for w in allow_override_warnings() + toolsets.warnings():
         print(w, file=sys.stderr)  # stdout carries the MCP protocol; stderr reaches the client log
     import anyio
     anyio.run(run_stdio, mcp._lowlevel_server)

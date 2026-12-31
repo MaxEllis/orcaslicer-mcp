@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+- `ORCA_MCP_READ_ONLY=1` switches off every tool that changes something or slices.
+- `ORCA_MCP_TOOLS=core` offers 26 tools instead of 95, about 8,700 tokens instead of 28,100. The default still offers everything the connected OrcaSlicer can serve.
+
+### Changed
+- With the OrcaSlicer MCP plugin connected, the assistant is offered only the 28 tools the plugin serves. `ORCA_MCP_TOOLS=all` lists the rest again.
+
 ## [0.1.33] - 2026-12-22
 `assign_filament` needs the OrcaSlicer MCP build v2.5.4-mcp.26 or later.
 

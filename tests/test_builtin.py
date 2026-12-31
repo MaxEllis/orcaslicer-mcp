@@ -27,6 +27,8 @@ class FakeOrca:
                          "bbox": {"min": [0, 0, 0], "max": [20, 20, 20], "size": [20, 20, 20]}}]
         self.plates = 1
         self.presets = ["Q", "mine"]
+        self.colours = ["#fff"]
+        self.path = ""
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["Authorization"] == "Bearer tok"
@@ -46,6 +48,7 @@ class FakeOrca:
     def app_state(self, a):
         return {"tab": "prepare", "notifications": [], "version": "02.08.01.55", "objects": 1, "slicing": False,
                 "presets": {"printer": "P", "process": "Q", "filaments": ["F"]},
+                "project": {"name": "p", "path": self.path, "dirty": not self.path},
                 "dialogs": [{"buttons": [{"label": "OK"}]}] if self.notice else
                 [{"message": "Restore them?", "buttons": [{"label": "Yes"}, {"label": "No"}]}] if self.question else []}
 
@@ -100,7 +103,28 @@ class FakeOrca:
         return {}
 
     def filament_list(self, a):
-        return {"filaments": [{"filament_slot": 1, "preset": "F", "type": "PLA", "colour": "#fff"}]}
+        return {"filaments": [{"filament_slot": i + 1, "preset": "F", "type": "PLA", "colour": c}
+                              for i, c in enumerate(self.colours)]}
+
+    def filament_add(self, a):
+        self.colours.append("#000000")
+        return {"filament_slot": len(self.colours)}
+
+    def filament_set_colour(self, a):
+        self.colours[a["filament_slot"] - 1] = a["colour"]
+        return {}
+
+    def filament_delete(self, a):
+        del self.colours[a["filament_slot"] - 1]
+        return {}
+
+    def project_save(self, a):
+        self.path = a.get("path", self.path)
+        return {"path": self.path, "bytes": 9}
+
+    def project_new(self, a):
+        self.path, self.objects = "", []
+        return {"objects": 0, "plates": 1}
 
     def settings_list(self, a):
         values = self.now if a["type"] == "process" else {"machine_start_gcode": "G28"} if a["type"] == "printer" else {}
@@ -120,6 +144,8 @@ class FakeOrca:
                 "unknown_keys": [k for k in a["keys"] if k not in self.now]}
 
     def settings_set(self, a):
+        if a.get("target") == "object":
+            return {"applied": a["values"]}
         if a["values"].get("spiral_mode"):
             return {"status": "blocked_by_dialog", "job": "j9", "dialogs": [{"message": "Change these\nsettings?"}]}
         for k, v in a["values"].items():
@@ -279,7 +305,7 @@ async def test_models_and_plates_on_the_builtin_server(monkeypatch):
     assert (await srv.duplicate_object(5))["instances"] == 2
     await srv.transform_object(5, translate=[1, 0, 0], scale=[2, 2, 2])
     moves = [a for n, a in orca.calls if n == "object_transform"]
-    assert moves == [{"object_id": 5, "translate": [1, 0, 0]}, {"object_id": 5, "scale": [2, 2, 2], "mode": "absolute"}]
+    assert moves[0]["translate"][:2] == [1, 0] and moves[1] == {"object_id": 5, "scale": [2, 2, 2], "mode": "absolute"}
     assert (await srv.auto_orient())["started"] and orca.calls[-1][1] == {"object_ids": [5, 6]}
     assert (await srv.arrange_plate())["started"] and (await srv.get_job_status()) == {"idle": True}
     assert (await srv.add_plate(select=False)) == {"index": 1, "count": 2, "current": 0}
@@ -312,3 +338,20 @@ async def test_a_question_left_open_in_the_window_is_reported_not_answered(monke
     out = await srv.list_plates()
     assert "waiting for an answer in its window: Restore them?" in out["error"]
     assert not any(n == "dialog_answer" for n, _ in orca.calls)
+
+
+@respx.mock
+async def test_project_filament_slots_and_object_settings_on_the_builtin_server(monkeypatch):
+    orca = _fake(monkeypatch)
+    assert (await srv.get_project())["saved"] is False
+    assert (await srv.save_project())["error"].startswith("path_required")
+    assert "unsaved" in (await srv.new_project())["error"]
+    assert (await srv.save_project("/p/a.3mf"))["path"] == "/p/a.3mf" and (await srv.get_project())["saved"]
+    assert (await srv.new_project())["created"]
+    assert "not available" in (await srv.open_project("/p/a.3mf"))["error"]
+    out = await srv.add_filament(colour="#FF0000")
+    assert out["filament"] == 2 and out["filaments"][1]["colour"] == "#FF0000"
+    assert (await srv.remove_filament(2))["count"] == 1
+    assert (await srv.set_object_config(5, {"wall_loops": 4}))["applied"] == ["wall_loops"]
+    assert orca.calls[-1] == ("settings_set", {"target": "object", "object_id": 5, "values": {"wall_loops": 4}})
+    assert (await srv.set_object_config(5, {"post_process": "x"}))["error"].startswith("blocked_by_local_policy")

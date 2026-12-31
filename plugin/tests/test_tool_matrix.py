@@ -38,6 +38,7 @@ ARGS = {
     "edit_preset": {"type": "print", "name": "My Fast", "changes": {"wall_loops": 3}},
     "rename_preset": {"type": "print", "old_name": "My Fast", "new_name": "My Faster"},
     "compare_slices": {"variants": [{"name": "a", "changes": {}}, {"name": "b", "changes": {"layer_height": 0.3}}]},
+    "compare_orientations": {"object_id": 0},
     "forget_recent_project": {"all": True},
     "compare_settings": {"key": "layer_height", "values": [0.2, 0.3]},
     "add_modifier": {"object_id": 0, "shape": "box", "size_mm": [10, 10, 10], "settings": {"wall_loops": 4}},

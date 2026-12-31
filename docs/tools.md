@@ -1,6 +1,6 @@
 # Tools
 
-94 tools, plus three ready-made prompts (`slice-a-model`, `optimize-print-time`, `edit-preset-safely`) and the settings reference as MCP resources.
+96 tools, plus three ready-made prompts (`slice-a-model`, `optimize-print-time`, `edit-preset-safely`) and the settings reference as MCP resources.
 
 | | | |
 |---|---|---|
@@ -9,7 +9,7 @@
 | **Presets** | Switch, edit, save, rename and delete presets, and choose the filament preset of one slot on a multi-filament printer. | `list_presets` `select_preset` `get_preset_config` `edit_preset` `save_preset` `rename_preset` `delete_preset` |
 | **Filament slots** | See each slot's preset, type, vendor, colour and unsaved edits in one read; point one slot at a preset, keeping its colour; write or save one slot's preset without moving the slots that share it; read per-filament settings one value per slot. Add and remove slots, and add a mixed filament that blends two or more. | `get_filament_slots` `set_filament_slot_preset` `add_filament` `add_mixed_filament` `remove_filament` `set_config` (`filament_slot`) `save_preset` (`filament_slot`) `get_config` (`by_slot`) |
 | **Models** | Load STL, OBJ, 3MF and STEP files, then move, rotate, scale, duplicate, arrange and auto-orient them. Cut one in two at a height, and put modifiers on it with their own settings. Lay it on a face, drop it to the bed, repair or reload it, fill the plate with copies, align several, add parts, negative volumes and simple shapes, and combine objects with a mesh boolean. Choose the filament of an object or one of its parts. Paint supports, seams, colour or fuzzy skin on chosen faces, and emboss an image into the surface. | `load_model` `list_objects` `transform_object` `duplicate_object` `delete_object` `arrange_plate` `auto_orient` `check_placement` `diagnose_plate` `cut_object` `add_modifier` `remove_modifier` `object_tool` `mesh_boolean` `add_part` `remove_part` `assign_filament` `add_primitive` `align_objects` `paint_object` `texture_object` |
-| **Slicing** | Slice, read time, filament and OrcaSlicer's warnings, split the result by feature, and compare several settings in one go. | `slice` `slice_and_wait` `apply_and_slice` `get_slice_status` `cancel_slice` `get_slice_breakdown` `compare_slices` `get_slice_warnings` `get_gcode` `save_gcode` |
+| **Slicing** | Slice, read time, filament and OrcaSlicer's warnings, split the result by feature, compare several settings in one go, and find which way up a part prints best. | `slice` `slice_and_wait` `apply_and_slice` `get_slice_status` `cancel_slice` `get_slice_breakdown` `compare_slices` `compare_orientations` `get_slice_warnings` `get_gcode` `save_gcode` |
 | **Seeing the plate** | Get the plate as a picture from any angle, see-through or cut open, or as a short description of how each part stands, where support goes, where the seams sit and which filament retracts too often. | `render_plate` `describe_plate` |
 | **Plates** | Build a project with several plates, one part per plate, each sliced on its own, and name them. Give a plate its own plate type, print sequence or spiral vase, and sort its objects. Add a pause, a filament change or custom G-code at a height. | `list_plates` `add_plate` `select_plate` `delete_plate` `move_object_to_plate` `rename_plate` `set_plate_settings` `order_objects` `get_layer_gcode` `set_layer_gcode` |
 | **Projects** | Save, open and start projects as the File menu does, browse and tidy project files, and see whether there is something to save. Publish a shareable 3MF that carries only chosen settings. | `publish_project` `save_project` `open_project` `new_project` `get_project` `list_recent_projects` `open_recent_project` `forget_recent_project` `browse_projects` `move_project_file` `delete_project_file` |
@@ -67,6 +67,27 @@ Here every option trades time against filament, so it recommends none: it names 
 > No clear winner: 0.6mm is fastest and lightest but has a warning, 0.5mm has no warnings.
 
 and, when the fastest option without warnings is neither the fastest nor the lightest, a last clause such as *"0.5mm is the fastest with no warnings."*
+
+## Which way up
+
+`compare_orientations` slices one part on each of its six sides, and as OrcaSlicer's auto-orient would lay it, with automatic supports on. Then it puts the part and your settings back. For a T-shaped part loaded standing on its stem, OrcaSlicer MCP 2.5.4-mcp.27 gave:
+
+> Recommended: front side down (no other way up is faster, lighter or needs less support).
+
+| Way up | Time | Filament | Support | Height | Notes |
+|---|---|---|---|---|---|
+| as it stands | 17m | 6.0 g | 2.6 g | 35 mm | |
+| upside down | 14m | 3.4 g | none | 35 mm | |
+| **front side down ★** | 7m | 3.4 g | none | 10 mm | |
+| back side down | 7m | 3.4 g | none | 10 mm | |
+| left side down | 18m | 4.7 g | 1.2 g | 40 mm | |
+| right side down | 18m | 4.7 g | 1.2 g | 40 mm | |
+
+A way up with a problem is not recommended over one without. The notes name the problem: patches that would start in mid-air, little contact with the bed, a part more than five times taller than its narrowest side on the bed (a rule of thumb), or an OrcaSlicer warning the other ways up don't get. As with `compare_slices`, a trade-off is left to you, unless you say what matters most.
+
+It does not measure strength. Layers split apart more easily than they break across, so tell the assistant how the part will be loaded.
+
+Each way up is a full slice. After three minutes it starts no more and says which ones it left out; ask for longer on a big model. The turns are undone, but they stay in OrcaSlicer's undo history.
 
 ## How the part sits
 

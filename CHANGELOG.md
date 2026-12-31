@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+- `compare_orientations` finds which way up a part prints best. It slices the part on each of its six sides and as OrcaSlicer's auto-orient would lay it, with automatic supports on, and compares support, time, filament and problems such as patches that would start in mid-air. Then it puts the part and your settings back. Needs the OrcaSlicer MCP build.
+
+### Fixed
+- `transform_object`: a flat part turned onto its edge stayed half under the bed, so its lower half was missing from the print. It now stands on the bed. The same went for a part scaled up.
+
 ## [0.1.33] - 2026-12-22
 `assign_filament` needs the OrcaSlicer MCP build v2.5.4-mcp.26 or later.
 

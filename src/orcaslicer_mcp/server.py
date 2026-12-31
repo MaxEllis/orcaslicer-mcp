@@ -9,6 +9,7 @@ import re
 import datetime
 import sys
 import uuid
+import anyio
 from pathlib import Path
 from typing import Annotated, Literal
 from mcp.server.mcpserver import MCPServer, Image, Context
@@ -36,6 +37,7 @@ import time
 from . import plate_describe as _plate
 from . import verify_slice as _verify
 from . import retraction_load as _retraction
+from . import orientations as _orient
 from . import forecast as _forecast
 from .printer import target as _ptarget
 from .printer import wait as _pwait
@@ -64,7 +66,8 @@ SERVER_INSTRUCTIONS = (
     "4. Every change shows in the OrcaSlicer MCP panel, where the user can revert it. When a reply carries "
     "user_changes, the user edited something by hand: build on it, never undo it.\n"
     "5. Check results through data, not guesses: get_slice_status, get_slice_breakdown, describe_plate (what the "
-    "G-code shows about contact, overhangs, supports, seams), get_slice_warnings, compare_slices for a sweep.\n"
+    "G-code shows about contact, overhangs, supports, seams), get_slice_warnings, compare_slices for a sweep, "
+    "compare_orientations for which way up a part should go.\n"
     "6. A slice in progress: wait with slice_and_wait or get_slice_status; do not start another.\n"
     "7. Printer tools (get_printer_status, wait_for_printer, list_print_history, check_printer_match) read the "
     "printer; recall_prints and save_gcode keep slice and print outcomes for next time.\n"
@@ -1382,6 +1385,208 @@ async def compare_slices(variants: list[dict], baseline: str | None = None,
     return out
 
 
+async def _find_object(c, object_id: int) -> dict | None:
+    """The object as list_objects reports it; None when it isn't there or the build can't list objects."""
+    try:
+        objs = (await c.get_objects()).get("objects") or []
+    except NotFound:
+        return None
+    return next((o for o in objs if o.get("id") == object_id), None)
+
+
+async def _turn_to(c, now: dict, rotation: list[float], offset: list[float] | None = None) -> None:
+    """Give an object the rotation (degrees); on the bed where it is, or at `offset` exactly."""
+    t = now["transform"]
+    rotate = [a - b for a, b in zip(rotation, t["rotation"])]
+    move = ([a - b for a, b in zip(offset, t["offset"])] if offset is not None
+            else [0, 0, _orient.lift_needed(now, rotate)])
+    if any(abs(v) > 1e-6 for v in rotate + move):
+        await c.transform_object(now["id"], move, rotate)
+
+
+async def _put_back(c, originals: dict[int, dict]) -> None:
+    for obj in (await c.get_objects()).get("objects") or []:
+        if (was := originals.get(obj.get("id"))) is not None:
+            await _turn_to(c, obj, was["transform"]["rotation"], was["transform"]["offset"])
+
+
+async def _auto_orient_rotation(c, object_id: int, originals: dict[int, dict]) -> list[float] | None:
+    """The rotation OrcaSlicer's auto-orient gives the object, with everything put back after. None when it turned
+    other objects only (it works on the selection in the window) or took longer than 30 seconds."""
+    await c.orient()
+    deadline = asyncio.get_running_loop().time() + 30
+    while not (await c.job_status()).get("idle"):
+        if asyncio.get_running_loop().time() > deadline:
+            return None
+        await asyncio.sleep(0.3)
+    turned = {o["id"]: o["transform"]["rotation"] for o in (await c.get_objects()).get("objects") or []}
+    await _put_back(c, originals)
+
+    def moved(i: int) -> bool:
+        return any(abs(a - b) > 0.01 for a, b in zip(turned.get(i, []), originals[i]["transform"]["rotation"]))
+    if not moved(object_id) and any(moved(i) for i in originals):
+        return None
+    return turned.get(object_id)
+
+
+async def _slice_way_up(c, name: str, obj: dict, seconds: float) -> dict:
+    """Slice the plate as it is now and read how the object stands. An error row when it doesn't slice."""
+    try:
+        started = await _start_slice(c)
+        st = await c.slice_status() if started.get("already_valid") else await _wait_for_slice(c, seconds)
+        if st.get("state") not in _TERMINAL_SLICE_STATES:
+            await c.cancel_slice()
+            await _wait_for_slice(c, 30)
+            return {"name": name, "error": "ran out of time"}
+        s = summarize_slice(st)
+        stats = s.get("stats") or {}
+        if s.get("state") != "done" or stats.get("estimated_time_seconds") is None:
+            return {"name": name, "error": s.get("message") or "slice_failed"}
+        parsed = await asyncio.to_thread(_plate.parse_gcode, (await c.get_gcode()).decode("utf-8", errors="replace"))
+        part = parsed.objects.get(obj["name"]) or parsed.objects.get("plate")
+        if part is None or not part.layers:
+            return {"name": name, "error": "the object is not in the G-code"}
+        roles = build_breakdown(st, {}).get("roles") or []
+        return {"name": name, "time_s": stats["estimated_time_seconds"], "filament_g": stats.get("filament_used_g") or 0.0,
+                "support_g": sum(r.get("filament_g") or 0.0 for r in roles if "support" in str(r.get("role")).lower()),
+                "warnings": s.get("warnings") or [], **await asyncio.to_thread(_orient.measure, part, parsed.layers)}
+    except ApiError as e:
+        try:  # a refused slice rarely says why; running off the bed is the usual reason once a part is turned
+            here = {"objects": [o for o in (await c.get_objects())["objects"] if o["id"] == obj["id"]]}
+            room = await c.get_config(["printable_area", "printable_height"])
+            tall = here["objects"][0]["size_mm"][2] > float(room.get("printable_height") or "inf")
+            if tall or placement.check_placement(here, room)["all_fit"] is False:
+                return {"name": name, "error": "too tall for the printer" if tall else "runs off the bed where it is"}
+        except (ApiError, KeyError, IndexError, ValueError):
+            pass
+        return {"name": name, "error": await _variant_error(c, e)}
+
+
+@mcp.tool()
+async def compare_orientations(
+    object_id: Annotated[int, Field(description="Integer id of the object, from the 'id' field of list_objects.")],
+    goal: Annotated[Literal["least_support", "fastest", "least_filament"] | None, Field(description=(
+        "What matters most to the user, if they said. Without it a way up is recommended only when no "
+        "other is faster, lighter or needs less support."))] = None,
+    max_seconds: Annotated[int, Field(ge=30, le=1800, description=(
+        "Start no new slice after this long; the ways up not reached are listed in `not_tried`."))] = 180,
+    ctx: Context | None = None,
+) -> dict:
+    """Find which way up a part prints best by slicing it on every side, then put it back; auto_orient only turns it, without slicing.
+
+    It tries the six sides and the way OrcaSlicer's auto-orient would lay it. Each way up is a real slice of the current plate, with automatic supports switched on for the
+    trial, so the support a side needs is measured rather than guessed. The part, the other objects
+    and the settings are put back exactly as they were; nothing is changed until you apply a result.
+
+    Relay `headline` and `table_markdown`; time, filament and support are for the whole plate. `problems` are reasons not to print it that way: patches
+    that would start in mid-air, little contact with the bed, a tall narrow stance, a warning OrcaSlicer
+    gives that way up only (`warnings_every_way_up` has the rest). In a trade-off `recommended` is null; put the options to the user.
+
+    Strength is not measured. A printed part splits most easily between layers, and
+    `layers_stack_along` says which axis of the part, as it stands now, they would stack along: ask
+    how it is loaded, and avoid a way up whose layers a load would pull apart. A visible face is
+    best kept off supports.
+
+    To use one, pass its `apply` to transform_object, and switch enable_support on with set_config
+    when `needs_support` is true. Sides are named as seen from the front of the plate. Needs a
+    single copy of the object, on the current plate, and the OrcaSlicer MCP build."""
+    started = asyncio.get_running_loop().time()
+    try:
+        async with _client() as c:
+            if (refusal := await _plugin_refusal(c)) is not None:  # it cannot slice
+                return refusal
+            objs = (await c.get_objects()).get("objects") or []
+            originals = {o["id"]: o for o in objs}
+            obj = originals.get(object_id)
+            if obj is None:
+                return {"error": "unknown_object", "detail": _ERROR_DETAILS["unknown_object"]}
+            if (obj.get("instances") or 1) > 1:
+                return {"error": "several_copies", "detail": "The object has several copies and only one would turn. "
+                        "Try it with one copy, then duplicate that."}
+            current = ((await c.get_status()).get("plates") or {}).get("current")
+            if current is not None and obj.get("plate", current) != current:
+                return {"error": "not_on_current_plate", "detail": f"The object is on plate {obj.get('plate')}; "
+                        "select_plate it first."}
+
+            base = _orient.rotation_matrix(obj["transform"]["rotation"])
+            ways = [(name, _orient.matmul(_orient.rotation_matrix([*turn, 0]), base), axis)
+                    for name, (turn, axis) in _orient.TURNS.items()]
+            rows: list[dict] = []
+            not_tried: list[str] = []
+            auto_pick = restore_error = None
+            support_keys = ["enable_support", "support_type"]
+            trial = _client_mod.TRIAL.set(True)
+            try:
+                settings = await c.get_config(support_keys)
+                try:
+                    # auto-orient turns every copy and a transform only the first, so copies could not be put back
+                    if all((o.get("instances") or 1) == 1 for o in objs):
+                        picked = await _auto_orient_rotation(c, object_id, originals)
+                        if picked is not None:
+                            m = _orient.rotation_matrix(picked)
+                            auto_pick = next((n for n, w, _ in ways if _orient.same_side_down(w, m)), None)
+                            if auto_pick is None:
+                                auto_pick = _orient.AUTO_ORIENT
+                                ways.insert(1, (_orient.AUTO_ORIENT, m, "tilted"))
+                    # "(manual)" supports only appear where painted
+                    await c.put_config({"enable_support": "1", "support_type":
+                                        str(settings.get("support_type") or "normal(auto)").replace("manual", "auto")})
+                    for i, (name, target, axis) in enumerate(ways):
+                        left = max_seconds - (asyncio.get_running_loop().time() - started)
+                        if left <= 0:
+                            not_tried.append(name)
+                            continue
+                        if ctx is not None:
+                            await ctx.report_progress(i, len(ways), f"Slicing it {name}")
+                        now = await _find_object(c, object_id)
+                        if now is None:
+                            raise NotFound("unknown_object")
+                        rotation = _orient.euler_deg(target)
+                        await _turn_to(c, now, obj["transform"]["rotation"] if i == 0 else rotation)
+                        row = await _slice_way_up(c, name, obj, left)
+                        rotate = [round(a - b, 4) for a, b in zip(rotation, obj["transform"]["rotation"])]
+                        rows.append({**row, "layers_stack_along": axis, **({} if i == 0 else {
+                            "apply": {"object_id": object_id, "rotate": rotate}})})
+                finally:
+                    # Also when the app cancels the call: the part must not stay turned.
+                    with anyio.CancelScope(shield=True):
+                        try:
+                            if (await c.slice_status()).get("state") not in _TERMINAL_SLICE_STATES:
+                                await c.cancel_slice()
+                                await _wait_for_slice(c, 30)
+                        except ApiError:
+                            pass
+                        for put_back in (lambda: _put_back(c, originals), lambda: c.restore_config(settings)):
+                            try:
+                                await put_back()
+                            except ApiError as e:
+                                restore_error = str(e)
+            finally:
+                _client_mod.TRIAL.reset(trial)
+            await c.post_note("slice", f"Tried {len(rows)} ways up \u00b7 " + (
+                "part put back" if restore_error is None else "part may not be back as it was"))
+    except ApiError as e:
+        return _m4b_err(e)
+
+    out = _orient.compute(rows, goal)
+    for r in rows:
+        if not r.get("error"):
+            r["time_s"], r["filament_g"], r["support_g"] = (round(r[k], 1) for k in ("time_s", "filament_g", "support_g"))
+    if out["warnings_every_way_up"]:
+        out["headline"] += " OrcaSlicer also gives a warning that doesn't depend on the way up."
+    out |= {"ways_up": rows, "auto_orient_picks": auto_pick, "restored": restore_error is None}
+    if not_tried:
+        out["not_tried"] = not_tried
+        out["headline"] += f" Not tried for lack of time: {', '.join(not_tried)}; raise max_seconds to include them."
+    if "enable_support" in (obj.get("config") or {}):
+        out["note"] = "The object has its own support setting, so that was used instead of automatic supports."
+    if restore_error is not None:
+        out["restore_error"] = restore_error
+        out["headline"] = ("The part or its support settings couldn't be put back; tell the user to check them in "
+                           "OrcaSlicer. ") + out["headline"]
+    return out
+
+
 def _m4_err(e: ApiError, milestone: str) -> dict:
     # Only a route-level 404 means the build lacks the capability; a resource-level
     # 404 (unknown_object / unknown_preset / missing file) must keep its message (F7).
@@ -1528,9 +1733,17 @@ async def transform_object(object_id: int, translate: list[float] | None = None,
 
     On fork v2.4.2-mcp.13 and later the object then belongs to whichever plate it sits on,
     as after a drag in the window; list_objects shows the plate. To send an object to
-    another plate, move_object_to_plate is simpler than working out coordinates."""
+    another plate, move_object_to_plate is simpler than working out coordinates.
+
+    A part that stands on the bed still stands on it after a turn or a scale. To find out which
+    way up prints best, use compare_orientations."""
     try:
         async with _client() as c:
+            if (rotate or scale) and not (translate and translate[2]):
+                obj = await _find_object(c, object_id)
+                lift = _orient.lift_needed(obj, rotate, scale) if obj else 0.0
+                if lift > 0:
+                    translate = [*(translate or [0, 0])[:2], lift]
             return await c.transform_object(object_id, translate, rotate, scale)
     except ApiError as e:
         return _m4b_err(e)
@@ -4169,6 +4382,7 @@ _TOOL_ANNOTATIONS: dict[str, tuple[str, bool, bool]] = {
     "get_slice_breakdown": ("Get slice time/flow breakdown", True, False),
     "compare_settings": ("Compare settings", True, False),
     "compare_slices": ("Compare slice variants", True, False),
+    "compare_orientations": ("Find the best way up", True, False),
     "list_objects": ("List plate objects", True, False),
     "list_plates": ("List plates", True, False),
     "get_project": ("Get project file state", True, False),
@@ -4311,7 +4525,6 @@ def main() -> None:
     _hide_windows_console()
     for w in allow_override_warnings():
         print(w, file=sys.stderr)  # stdout carries the MCP protocol; stderr reaches the client log
-    import anyio
     anyio.run(run_stdio, mcp._lowlevel_server)
 
 

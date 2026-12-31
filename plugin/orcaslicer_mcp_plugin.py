@@ -664,6 +664,8 @@ def read_preset_config(ptype: str, name: str) -> dict:
     p = c.find_preset(name)
     if p is None:
         raise ApiReply(404, {"error": "unknown_preset"})
+    if p.name == c.selected_preset_name():
+        p = c.selected_preset()  # find_preset gives the selected preset with its unsaved edits
     cfg = {k: redact_value(k, p.config_value(k)) for k in p.config_keys()}
     return {"name": p.name, "system": bool(p.is_system), "config": cfg}
 

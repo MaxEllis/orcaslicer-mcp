@@ -21,6 +21,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - With the OrcaSlicer MCP plugin connected, the assistant is offered only the 28 tools the plugin serves. `ORCA_MCP_TOOLS=all` lists the rest again.
 
 ### Fixed
+- `get_preset_config` on the selected preset gives the saved values, not your unsaved edits, and `set_config` with `null` now undoes the edit. Before, it said "reverted" and kept it. Needs the next OrcaSlicer MCP build or plugin release.
 - `transform_object`: a flat part turned onto its edge stayed half under the bed, so its lower half was missing from the print. It now stands on the bed. The same went for a part scaled up.
 
 ## [0.1.33] - 2026-12-22

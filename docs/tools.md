@@ -81,6 +81,7 @@ and, when the fastest option without warnings is neither the fastest nor the lig
 - **Projects.** OrcaSlicer's "save changes?" prompts would hang a remote caller, so each one is answered by an argument instead. `if_unsaved` defaults to `fail`: nothing unsaved is thrown away unless you ask.
 - **Printer and print history.** The server finds the printer through OrcaSlicer's active printer profile, so there is usually nothing to set up. [printer-feedback.md](printer-feedback.md) covers the settings, what each printer type supports, and where print records are kept.
 - **The plugin.** On stock OrcaSlicer with the plugin, 22 of these tools work, including the 4 printer tools. The rest answer that they need the OrcaSlicer MCP build, and `get_status` says which one is connected.
+- **OrcaSlicer 2.6's own MCP server (early).** OrcaSlicer 2.6 nightly builds have an MCP server built in, started with `--mcp`. With no OrcaSlicer MCP build or plugin running, the connector finds it by itself, or set `ORCA_BACKEND=builtin` to pick it. The tools that read and change settings, slice, read the slice and its G-code, and judge the result (`compare_slices`, `describe_plate`, `diagnose_plate`, the checks and the print memory) work there, with the same lock on script and G-code settings. For models, plates, presets and projects, use OrcaSlicer's own tools, and `get_status` says which one is connected.
 - **Older builds.** Each tool checks what the connected OrcaSlicer build supports and says so when a feature needs a newer one:
 
   | Feature | OrcaSlicer MCP build |

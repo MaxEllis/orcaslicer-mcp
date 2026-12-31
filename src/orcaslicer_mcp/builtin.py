@@ -86,7 +86,11 @@ class Builtin:
                 reply = await self._once(name, args or {})
                 break
             except BuiltinError as e:  # OrcaSlicer's window was busy (loading a Preview) and says nothing ran
-                if "safe to retry" not in str(e) or time.monotonic() > deadline:
+                if time.monotonic() > deadline:
+                    raise
+                if "modal dialog is open" in str(e) and name != "dialog_answer" and await self._dismiss_notice():
+                    continue
+                if "safe to retry" not in str(e):
                     raise
                 await asyncio.sleep(2)
         while reply.get("status") == "running" and reply.get("job"):
@@ -96,6 +100,14 @@ class Builtin:
         if reply.get("status") == "blocked_by_dialog":
             raise Blocked(reply)
         return reply
+
+    async def _dismiss_notice(self) -> bool:
+        """Close a notice that only has an OK button (slice warnings pop up as one). A question is left alone."""
+        dialogs = (await self._once("app_state", {})).get("dialogs") or []
+        if not dialogs or any([b.get("label") for b in d.get("buttons") or []] != ["OK"] for d in dialogs):
+            return False
+        await self._once("dialog_answer", {"button": "OK"})
+        return True
 
     async def _once(self, name: str, args: dict) -> dict:
         self._id += 1
@@ -152,6 +164,27 @@ class Builtin:
             except BuiltinError:
                 await asyncio.sleep(2)  # the window is too busy to answer
         return False
+
+    async def gcode(self) -> bytes:
+        """The current plate's G-code. project_export writes a file and this process reads it: both run on one
+        computer, since the server binds loopback only."""
+        folder = Path(tempfile.mkdtemp(prefix="orcaslicer-mcp-"))
+        try:
+            try:
+                await self.call("project_export", {"format": "gcode", "path": str(folder / "plate.gcode"),
+                                                   "overwrite": True, "silent": True}, wait_s=120)
+            except BuiltinError as e:
+                # A reply lost to a busy window (see slice): the file is whole once OrcaSlicer is idle.
+                if e.code is not None or not await self.idle(120) or not (folder / "plate.gcode").exists():
+                    raise
+            try:
+                return (folder / "plate.gcode").read_bytes()
+            except OSError as e:
+                raise BuiltinError(f"OrcaSlicer wrote the G-code where this connector can't read it ({e}). Both "
+                                   "must run on one computer and see the same temporary folder.",
+                                   "gcode_not_readable")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     async def edits(self, kind: str) -> dict[str, str]:
         """A preset type's unsaved edits, key -> value."""
@@ -239,24 +272,12 @@ async def compare_results(variants: list[dict], detail: bool, timeout: int) -> t
 async def plate_inputs() -> dict:
     """What describe_plate reads: {data, objects, live, modified}, or {error, detail}."""
     async with Builtin() as b:
-        folder = Path(tempfile.mkdtemp(prefix="orcaslicer-mcp-"))
         try:
-            try:
-                await b.call("project_export", {"format": "gcode", "path": str(folder / "plate.gcode"),
-                                                "overwrite": True, "silent": True}, wait_s=120)
-            except BuiltinError as e:
-                if e.code in ("plate_not_sliced", "slicing_in_progress"):
-                    return NOT_SLICED
-                # A reply lost to a busy window (see Builtin.slice): the file is whole once OrcaSlicer is idle.
-                if e.code is not None or not await b.idle(120) or not (folder / "plate.gcode").exists():
-                    return {"error": "builtin_refused", "detail": str(e)}
-            data = (folder / "plate.gcode").read_bytes()
-        except OSError as e:
-            return {"error": "gcode_not_readable",
-                    "detail": f"OrcaSlicer wrote the G-code where this connector can't read it ({e}). Both must run "
-                              "on one computer and see the same temporary folder."}
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
+            data = await b.gcode()
+        except BuiltinError as e:
+            if e.code in ("plate_not_sliced", "slicing_in_progress"):
+                return NOT_SLICED
+            return {"error": e.code or "builtin_refused", "detail": str(e)}
         try:
             listed = await b.call("object_list", {"limit": 500})
             objects = [{"name": o["name"], "instances": len(o.get("instances") or [1])}

@@ -21,6 +21,7 @@ class FakeOrca:
         self.sliced = False
         self.lose_slice_reply = False
         self.slow_job = False
+        self.notice = False  # an OK-only dialog is open, as after a slice with warnings
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["Authorization"] == "Bearer tok"
@@ -28,6 +29,8 @@ class FakeOrca:
         name, args = body["params"]["name"], body["params"]["arguments"]
         self.calls.append((name, args))
         try:
+            if self.notice and name not in ("app_state", "dialog_answer"):
+                raise RuntimeError("A modal dialog is open; answer it first (widget_list, dialog_answer)")
             reply, error = getattr(self, name)(args), False
         except RuntimeError as e:
             reply, error = str(e), True
@@ -36,7 +39,16 @@ class FakeOrca:
             "isError": error, "content": [{"type": "text", "text": text}]}})
 
     def app_state(self, a):
-        return {"tab": "prepare", "notifications": []}
+        return {"tab": "prepare", "notifications": [], "version": "02.08.01.55", "objects": 1, "slicing": False,
+                "presets": {"printer": "P", "process": "Q", "filaments": ["F"]},
+                "dialogs": [{"buttons": [{"label": "OK"}]}] if self.notice else []}
+
+    def settings_list(self, a):
+        values = self.now if a["type"] == "process" else {"machine_start_gcode": "G28"} if a["type"] == "printer" else {}
+        return {"items": [{"key": k, "value": v} for k, v in (self.saved if a.get("preset") else values).items()]}
+
+    def job_cancel(self, a):
+        return {"was_running": False}
 
     def view_set(self, a):
         return {"tab": a["tab"]}
@@ -57,6 +69,7 @@ class FakeOrca:
         return {"applied": a["values"]}
 
     def dialog_answer(self, a):
+        self.notice = False
         return {"closed": True}
 
     def app_wait(self, a):
@@ -92,7 +105,7 @@ class FakeOrca:
         return {"plates": [{"objects": [{"name": "cube.stl", "instances": [0, 1]}]}]}
 
     def plate_list(self, a):
-        return {"items": [{"current": True, "curr_bed_type": "Textured PEI Plate", "print_sequence": "by layer",
+        return {"items": [{"current": True, "sliced": self.sliced, "curr_bed_type": "Textured PEI Plate", "print_sequence": "by layer",
                            "spiral_mode": False}]}
 
 
@@ -161,3 +174,36 @@ def test_trim_variants_and_find(monkeypatch, tmp_path):
     (tmp_path / "mcp").mkdir()
     (tmp_path / "mcp" / "server.json").write_text(json.dumps({"url": URL, "token": "t", "pid": 0}))
     assert builtin.find() == (URL, "t")
+
+
+@respx.mock
+async def test_the_existing_tools_run_on_the_builtin_server(monkeypatch):
+    orca = _fake(monkeypatch)
+    status = await srv.get_status()
+    assert status["backend"] == "builtin" and status["modified"]["print"] == ["wall_loops"]
+    assert (await srv.get_config(keys=["layer_height", "curr_bed_type"]))["config"] == {
+        "layer_height": "0.2", "curr_bed_type": "Textured PEI Plate"}
+    out = await srv.apply_and_slice(changes={"layer_height": 0.28})
+    assert out["applied"] == ["layer_height"] and out["result"]["stats"]["estimated_time_seconds"] == 1200
+    assert (await srv.get_slice_breakdown())["roles"][0]["role"] == "Outer wall"
+    assert (await srv.set_config(changes={"layer_height": None}))["reverted"] == ["layer_height"]
+    assert orca.now["layer_height"] == "0.2" and orca.now["wall_loops"] == "2"
+    assert "not available" in (await srv.list_plates())["error"]
+
+
+@respx.mock
+async def test_set_config_keeps_the_lock_and_backs_out_of_a_question(monkeypatch):
+    orca = _fake(monkeypatch)
+    assert (await srv.set_config(changes={"machine_start_gcode": "M999"}))["error"].startswith("blocked_by_local_policy")
+    assert (await srv.set_config(changes={"nope": 1}))["errors"] == {"nope": "unknown_key"}
+    out = await srv.set_config(changes={"spiral_mode": True})
+    assert out["error"].startswith("needs_an_answer") and ("dialog_answer", {"button": "cancel"}) in orca.calls
+    assert not any(n == "settings_set" and "machine_start_gcode" in a["values"] for n, a in orca.calls)
+
+
+@respx.mock
+async def test_a_notice_with_only_ok_is_closed_and_the_call_goes_on(monkeypatch):
+    orca = _fake(monkeypatch)
+    orca.sliced = orca.notice = True
+    assert (await srv.get_gcode())["bytes"] == len(CUBE)
+    assert ("dialog_answer", {"button": "OK"}) in orca.calls

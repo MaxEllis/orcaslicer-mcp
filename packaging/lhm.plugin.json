@@ -110,6 +110,10 @@
       "description": "Slice under 2-8 named combinations of settings and compare time, filament and warnings with ready-made deltas and a verdict, putting the settings back after; compare_settings only sweeps one setting."
     },
     {
+      "name": "compare_orientations",
+      "description": "Find which way up a part prints best by slicing it on every side, then put it back; auto_orient only turns it, without slicing."
+    },
+    {
       "name": "list_objects",
       "description": "List the objects in the project with their ids, names, sizes, placement and plate; the object tools take these ids."
     },

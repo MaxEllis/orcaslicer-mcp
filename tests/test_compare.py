@@ -174,3 +174,52 @@ def test_signed_time_avoids_negative_zero():
     assert compare._signed_time(-10) == "0m"
     assert compare._signed_time(-1200) == "-20m"
     assert compare._signed_time(330) == "+6m"
+
+
+# --- what a variant gives up -------------------------------------------------
+
+NOW = {"wall_loops": "3", "sparse_infill_density": "15%", "outer_wall_speed": "120,120", "layer_height": "0.2",
+       "inner_wall_speed": "200", "enable_support": "1", "outer_wall_acceleration": "50%"}
+
+
+def _v(name, t, g, warnings=None, **changes):
+    moves, lost = compare.quality(NOW, changes)
+    return {**_r(name, t=t, g=g, warnings=warnings, changes=changes), "quality": moves, "gives_up": lost}
+
+
+def test_quality_names_what_gets_worse_and_leaves_the_rest_alone():
+    _, lost = compare.quality(NOW, {"wall_loops": 2, "sparse_infill_density": "20%", "outer_wall_speed": 200,
+                                    "inner_wall_speed": 300, "enable_support": "0", "outer_wall_acceleration": 3000})
+    assert [(x["what"], x["change"]) for x in lost] == [
+        ("strength", "walls 3 to 2"), ("surface", "outer wall speed 120 to 200"), ("overhangs", "supports off")]
+
+
+def test_fewer_walls_is_a_trade_off_not_a_win():
+    out = compare.compute_comparison([_v("current", 6000, 40), _v("2 walls", 5000, 35, wall_loops=2)], None, False)
+    assert out["recommended"] is None
+    assert out["headline"] == ("No clear winner: 2 walls is fastest and lightest. 2 walls gives up strength (walls 3 to 2).")
+    assert "gives up strength" in out["table_markdown"]
+
+
+def test_a_change_that_costs_nothing_still_wins():
+    out = compare.compute_comparison([_v("current", 6000, 40), _v("fast inner", 5000, 40, inner_wall_speed=300)], None, False)
+    assert out["recommended"] == "fast inner"
+
+
+def test_faster_but_just_as_strong():
+    rows = [_v("current", 6000, 40), _v("2 walls", 4000, 35, wall_loops=2), _v("fast outer", 5000, 40, outer_wall_speed=200),
+            _v("hot", 3000, 40, warnings=[{"message": "x"}], inner_wall_speed=900)]
+    out = compare.compute_comparison(rows, None, False, keep=["strength"])
+    assert out["recommended"] == "fast outer"
+    assert out["headline"] == ("Recommended: fast outer - fastest that keeps strength. "
+                               "fast outer gives up surface (outer wall speed 120 to 200).")
+    out = compare.compute_comparison(rows, None, False, "fastest", ["strength", "surface"])
+    assert out["recommended"] == "current"
+    out = compare.compute_comparison(rows[1:2], None, False, "fastest", ["strength"])
+    assert out["recommended"] is None and out["headline"] == "No option without extra warnings keeps strength."
+
+
+def test_a_warning_every_option_gets_blocks_none_of_them():
+    hot = {"message": "hot bed"}
+    rows = [_v("current", 6000, 40, warnings=[hot]), _v("fast inner", 5000, 40, warnings=[hot], inner_wall_speed=300)]
+    assert compare.compute_comparison(rows, None, False, keep=["strength"])["recommended"] == "fast inner"

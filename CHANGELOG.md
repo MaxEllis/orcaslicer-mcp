@@ -8,14 +8,20 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ## [Unreleased]
 
 ### Added
+- `compare_orientations` finds which way up a part prints best. It slices the part on each of its six sides and as OrcaSlicer's auto-orient would lay it, with automatic supports on, and compares support, time, filament and problems such as patches that would start in mid-air. Then it puts the part and your settings back. Needs the OrcaSlicer MCP build.
+- A finished slice warns when the same objects were printed before and it went wrong. `slice_and_wait`, `get_slice_status` and `apply_and_slice` give `past_failures`: how many past prints of this plate failed, what happened to the latest (your verdict, or the printer's reason for a cancelled or failed job), and which settings changed since. A print you marked good never counts. It reads the outcome store that `save_gcode` and `list_print_history` fill, and says nothing without one.
+- `apply_and_slice` gives the `forecast` too.
+- `list_print_history` brings over the verdicts klipper-mcp keeps on the printer (its `record_verdict`), so a verdict given on another computer reaches this one's outcome store. Each job has `verdict`.
 - `ORCA_MCP_READ_ONLY=1` switches off every tool that changes something or slices.
-- `ORCA_MCP_TOOLS=core` offers 26 tools instead of 95, about 8,700 tokens instead of 28,100. The default still offers everything the connected OrcaSlicer can serve.
+- `ORCA_MCP_TOOLS=core` offers 27 tools instead of 96, about 9,800 tokens instead of 30,200. The default still offers everything the connected OrcaSlicer can serve.
 
 ### Changed
+- `compare_slices` takes a `goal` and what to `keep`, for "faster but just as strong". It lists what each variant gives up in walls, infill, shells, temperature, surface, bed grip or supports, and no longer calls a weaker variant the winner because it is faster and lighter.
 - With the OrcaSlicer MCP plugin connected, the assistant is offered only the 28 tools the plugin serves. `ORCA_MCP_TOOLS=all` lists the rest again.
 
 ### Fixed
 - `get_preset_config` on the selected preset gives the saved values, not your unsaved edits, and `set_config` with `null` now undoes the edit. Before, it said "reverted" and kept it. Needs the next OrcaSlicer MCP build or plugin release.
+- `transform_object`: a flat part turned onto its edge stayed half under the bed, so its lower half was missing from the print. It now stands on the bed. The same went for a part scaled up.
 
 ## [0.1.33] - 2026-12-22
 `assign_filament` needs the OrcaSlicer MCP build v2.5.4-mcp.26 or later.

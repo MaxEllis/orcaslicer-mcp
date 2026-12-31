@@ -28,15 +28,15 @@ PLUGIN_TOOLS = frozenset({
 
 # Load, set, slice, judge: every tool the three prompts name, and what goes with them.
 CORE_TOOLS = frozenset({
-    "arrange_plate", "auto_orient", "check_placement", "check_profile_physics", "compare_slices", "consult",
-    "describe_plate", "describe_setting", "get_config", "get_printer_status", "get_slice_breakdown",
+    "arrange_plate", "auto_orient", "check_placement", "check_profile_physics", "compare_orientations",
+    "compare_slices", "consult", "describe_plate", "describe_setting", "get_config", "get_printer_status", "get_slice_breakdown",
     "get_slice_status", "get_slice_warnings", "get_status", "list_objects", "list_presets", "load_model",
     "recall_prints", "render_plate", "save_gcode", "save_preset", "search_settings", "select_preset", "set_config",
     "slice_and_wait", "transform_object",
 })
 
 # Marked read-only for the assistant because they put everything back, but they change settings and slice on the way.
-_CHANGES_THEN_RESTORES = frozenset({"compare_settings", "compare_slices"})
+_CHANGES_THEN_RESTORES = frozenset({"compare_orientations", "compare_settings", "compare_slices"})
 
 
 def tool_mode() -> str:

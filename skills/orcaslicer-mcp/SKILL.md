@@ -51,6 +51,8 @@ OrcaSlicer MCP panel, where the user can revert it.
 
 - `slice_and_wait` (build) returns time, filament and warnings. A reply with `forecast` says how long it will
   really take on their printer from start to finish; relay its `summary`.
+  A reply with `past_failures` means this plate went wrong before: say so before they print, with what changed
+  since.
 - After any change the last slice is out of date: slice again before quoting numbers.
 - `get_slice_warnings`, `get_slice_breakdown` (time and flow per feature), and `describe_plate` (how each
   part stands on the bed, overhangs, supports, seams, from the G-code). Relay `describe_plate`'s `summary`
@@ -60,6 +62,10 @@ OrcaSlicer MCP panel, where the user can revert it.
   before printing.
 - `compare_slices` slices up to 8 variants of the current plate and restores the settings afterwards; relay
   its `headline` and table. It names a winner only when one option beats the others on every measure.
+  For "faster but just as strong", pass `goal` and `keep`, and relay what each variant `gives_up`.
+- `compare_orientations` (build) slices one part each way up and says which prints best, then puts it back. Use
+  it when a part needs supports or the user asks how to place it. Relay its `headline` and table, and ask how
+  the part is loaded: it does not measure strength, and layers split apart along `layers_stack_along`.
 - `render_plate` (build) shows the plate or the toolpaths as a picture when the user wants to see it. `yaw`,
   `pitch` and `zoom` look at a detail from another side.
 - Newer builds can cut an object (`cut_object`), add a modifier with its own settings (`add_modifier`), add

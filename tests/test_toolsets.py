@@ -102,7 +102,7 @@ async def test_read_only_neither_lists_nor_runs_a_change(monkeypatch):
         with pytest.raises(ToolError, match="read_only"):
             await srv.mcp.call_tool(name, {})
     # These say read-only to the assistant because they restore, but they change settings on the way.
-    assert not {"compare_slices", "compare_settings", "set_config", "slice", "save_gcode", "remember"} & names
+    assert not {"compare_orientations", "compare_slices", "compare_settings", "set_config", "slice", "save_gcode", "remember"} & names
     assert not config.called
 
 

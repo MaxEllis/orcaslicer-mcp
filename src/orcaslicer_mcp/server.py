@@ -41,6 +41,7 @@ from . import verify_slice as _verify
 from . import retraction_load as _retraction
 from . import orientations as _orient
 from . import forecast as _forecast
+from . import past_failures as _past_failures
 from .printer import target as _ptarget
 from .printer import wait as _pwait
 from .printer import history as _phistory
@@ -1056,20 +1057,25 @@ async def slice() -> dict:
         return _err(e)
 
 
-async def _with_forecast(c, result: dict) -> dict:
-    """A finished slice also says how long it will really take on this printer, when the outcome store has
-    enough past prints to judge (forecast.py). Optional: any problem only leaves it out."""
-    est = (result.get("stats") or {}).get("estimated_time_seconds")
-    if result.get("state") != "done" or not est or not _outcomes.is_available():
+async def _with_memory(c, result: dict) -> dict:
+    """A finished slice also says what the outcome store knows: `forecast`, how long it will really take on
+    this printer when there are enough past prints to judge (forecast.py), and `past_failures`, when this
+    plate's geometry was printed before and it went wrong (past_failures.py). Optional: any problem only
+    leaves them out."""
+    if result.get("state") != "done" or not _outcomes.is_available():
         return result
+    est = (result.get("stats") or {}).get("estimated_time_seconds")
     try:
-        status = await c.get_status()
-        printer = _ptarget.printer_id((status.get("presets") or {}).get("printer"))
-        fc = _forecast.time_forecast(est, status.get("app_version"), printer)
+        if est:
+            status = await c.get_status()
+            printer = _ptarget.printer_id((status.get("presets") or {}).get("printer"))
+            if fc := _forecast.time_forecast(est, status.get("app_version"), printer):
+                result["forecast"] = fc
+        failed, total = _past_failures.find((await c.get_objects()).get("objects") or [])
+        if failed:
+            result["past_failures"] = _past_failures.describe(failed, total, await c.get_config(None))
     except Exception:  # noqa: BLE001
-        fc = None
-    if fc:
-        result["forecast"] = fc
+        pass
     return result
 
 
@@ -1086,7 +1092,12 @@ async def get_slice_status() -> dict:
 
     When the outcome store holds enough finished prints, `forecast` says how long this slice will
     really take from start to finish on this printer (OrcaSlicer's estimate corrected by how past
-    prints compared with theirs, per OrcaSlicer version when possible); relay its summary."""
+    prints compared with theirs, per OrcaSlicer version when possible); relay its summary.
+    `past_failures` appears when this plate's objects were printed before and it went wrong (your
+    verdict, or a cancelled or failed job): tell the user its summary before they print, and
+    which settings changed since.
+
+    Neither is given for a slice that is not done."""
     try:
         async with _client() as c:
             st = await c.slice_status()
@@ -1096,7 +1107,7 @@ async def get_slice_status() -> dict:
                     valid = (await c.get_status()).get("slice_result_valid")
                 except Exception:  # noqa: BLE001 - only decides the out-of-date note
                     pass
-            return await _with_forecast(c, summarize_slice(st, valid))
+            return await _with_memory(c, summarize_slice(st, valid))
     except ApiError as e:
         return _err(e)
 
@@ -1186,7 +1197,7 @@ async def slice_and_wait(
 
     If the plate is already sliced and unchanged, it returns the existing result without
     re-slicing. With enough recorded prints, `forecast` says how long it will really take on this
-    printer (see get_slice_status).
+    printer, and `past_failures` warns when this plate went wrong before (see get_slice_status).
 
     This is the usual way to slice when you want the outcome immediately. For a non-blocking
     start, use slice then poll get_slice_status; to sweep one setting across values, use
@@ -1198,8 +1209,8 @@ async def slice_and_wait(
             except Validation as e:
                 return await _slice_err(c, e)
             if started.get("already_valid"):
-                return await _with_forecast(c, summarize_slice(await c.slice_status()))
-            return await _with_forecast(c, summarize_slice(await _wait_for_slice(c, timeout)))
+                return await _with_memory(c, summarize_slice(await c.slice_status()))
+            return await _with_memory(c, summarize_slice(await _wait_for_slice(c, timeout)))
     except ApiError as e:
         return _err(e)
 
@@ -1232,7 +1243,7 @@ async def apply_and_slice(
                         "errors": applied.get("errors", {}), "result": await _slice_err(c, e)}
             if not started.get("already_valid"):
                 await _wait_for_slice(c, 300)
-            result = summarize_slice(await c.slice_status())
+            result = await _with_memory(c, summarize_slice(await c.slice_status()))
             return {"applied": applied.get("applied", []),
                     "errors": applied.get("errors", {}), "result": result}
     except ApiError as e:
@@ -3989,7 +4000,8 @@ async def list_print_history(limit: int = 10) -> dict:
     slicer's estimate, filament used, and for failed or stopped jobs the printer's own reason
     while its console still holds it. `summary` says how the slicer's time estimates compare
     with reality once there are a few finished prints. Also copies those jobs into the local
-    outcome store (safe to repeat), so recall_prints can learn from them. Klipper printers only.
+    outcome store (safe to repeat), so recall_prints can learn from them, with the `verdict` the user
+    gave each print through klipper-mcp, when the printer holds one. Klipper printers only.
     `limit` is capped at 50.
     """
     return await _with_printer(

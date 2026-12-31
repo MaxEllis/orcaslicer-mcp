@@ -9,8 +9,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 - `compare_orientations` finds which way up a part prints best. It slices the part on each of its six sides and as OrcaSlicer's auto-orient would lay it, with automatic supports on, and compares support, time, filament and problems such as patches that would start in mid-air. Then it puts the part and your settings back. Needs the OrcaSlicer MCP build.
+- A finished slice warns when the same objects were printed before and it went wrong. `slice_and_wait`, `get_slice_status` and `apply_and_slice` give `past_failures`: how many past prints of this plate failed, what happened to the latest (your verdict, or the printer's reason for a cancelled or failed job), and which settings changed since. A print you marked good never counts. It reads the outcome store that `save_gcode` and `list_print_history` fill, and says nothing without one.
+- `apply_and_slice` gives the `forecast` too.
+- `list_print_history` brings over the verdicts klipper-mcp keeps on the printer (its `record_verdict`), so a verdict given on another computer reaches this one's outcome store. Each job has `verdict`.
 - `ORCA_MCP_READ_ONLY=1` switches off every tool that changes something or slices.
-- `ORCA_MCP_TOOLS=core` offers 27 tools instead of 96, about 9,700 tokens instead of 30,100. The default still offers everything the connected OrcaSlicer can serve.
+- `ORCA_MCP_TOOLS=core` offers 27 tools instead of 96, about 9,800 tokens instead of 30,200. The default still offers everything the connected OrcaSlicer can serve.
 
 ### Changed
 - `compare_slices` takes a `goal` and what to `keep`, for "faster but just as strong". It lists what each variant gives up in walls, infill, shells, temperature, surface, bed grip or supports, and no longer calls a weaker variant the winner because it is faster and lighter.

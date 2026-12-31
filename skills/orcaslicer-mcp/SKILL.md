@@ -51,6 +51,8 @@ OrcaSlicer MCP panel, where the user can revert it.
 
 - `slice_and_wait` (build) returns time, filament and warnings. A reply with `forecast` says how long it will
   really take on their printer from start to finish; relay its `summary`.
+  A reply with `past_failures` means this plate went wrong before: say so before they print, with what changed
+  since.
 - After any change the last slice is out of date: slice again before quoting numbers.
 - `get_slice_warnings`, `get_slice_breakdown` (time and flow per feature), and `describe_plate` (how each
   part stands on the bed, overhangs, supports, seams, from the G-code). Relay `describe_plate`'s `summary`

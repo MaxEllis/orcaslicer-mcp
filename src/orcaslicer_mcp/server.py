@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+from contextlib import closing
 import inspect
 import contextvars
 import functools
@@ -2657,13 +2658,47 @@ async def check_profile_physics(changes: dict | None = None) -> dict:
     return grouped
 
 
+def _set_verdict(verdict: str, gcode_filename: str | None) -> dict | None:
+    """Put the user's verdict on a recorded print: the newest finished one, else the newest saved slice (a
+    printer whose history can't be read never marks a slice finished). None when there is nothing to mark."""
+    if not _outcomes.is_available():
+        return None
+    where, args = ("WHERE gcode_filename = ? ", [gcode_filename]) if gcode_filename else ("", [])
+    with closing(_outcomes.connect()) as conn:
+        row = conn.execute(f"SELECT id FROM prints {where}ORDER BY printed_at IS NULL,"
+                           " COALESCE(printed_at, sliced_at) DESC, id DESC LIMIT 1", args).fetchone()
+        if row is None:
+            return None
+        conn.execute("UPDATE prints SET human_verdict = ? WHERE id = ?", (verdict.strip(), row["id"]))
+    return _outcomes.get(row["id"])
+
+
 @mcp.tool()
 async def remember(note: str, scope: str) -> dict:
-    """Save a short note for future sessions (about a printer, the user or a project); consult finds it again.
+    """Save a short note for future sessions (about a printer, the user or a project), or the user's verdict on a print; consult finds a note again.
 
     scope: 'machine:<printer>/<filament>', 'user', or 'project:<name>'. Local plain files;
     user-readable and deletable.
+
+    scope 'print' records how the last print turned out, in the user's words ('clean', 'warped at
+    the corners', 'came off the bed'); 'print:<file.gcode>' picks another print. Ask after a print
+    and record what they say: a later slice of the same objects then warns about it
+    (`past_failures`), and a verdict that starts with clean, good, ok, fine, great, perfect or
+    success marks a good print. The reply names the print it marked; check it is the one meant.
     """
+    if scope == "print" or scope.startswith("print:"):
+        try:
+            await list_print_history(10)  # a print that has just finished may not be in the store yet
+        except Exception:  # noqa: BLE001 - no Klipper printer to ask: mark what the store has
+            pass
+        row = await asyncio.to_thread(_set_verdict, note, scope[6:].strip() or None)
+        if row is None:
+            return {"error": "no_recorded_print",
+                    "detail": "The outcome store has no such print. save_gcode records a slice before it is "
+                              "printed, and list_print_history copies a Klipper printer's finished jobs."}
+        return {"verdict": row["human_verdict"], "print": {
+            "file": row["gcode_filename"], "model_name": row["model_name"], "result": row["result"],
+            "printed": row["printed_at"] is not None}}
     return {"saved": str(_notes.append_note(note, scope))}
 
 

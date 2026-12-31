@@ -11,6 +11,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - A finished slice warns when the same objects were printed before and it went wrong. `slice_and_wait`, `get_slice_status` and `apply_and_slice` give `past_failures`: how many past prints of this plate failed, what happened to the latest (your verdict, or the printer's reason for a cancelled or failed job), and which settings changed since. A print you marked good never counts. It reads the outcome store that `save_gcode` and `list_print_history` fill, and says nothing without one.
 - `apply_and_slice` gives the `forecast` too.
 - `list_print_history` brings over the verdicts klipper-mcp keeps on the printer (its `record_verdict`), so a verdict given on another computer reaches this one's outcome store. Each job has `verdict`.
+- `remember` with the scope `print` records your verdict on the last print ("clean", "warped at the corners"), or on another with `print:<file.gcode>`. It needs no other software, and works for a slice saved with `save_gcode` on any printer, so the slice warning also learns from prints the printer never reports.
 - `ORCA_MCP_READ_ONLY=1` switches off every tool that changes something or slices.
 - `ORCA_MCP_TOOLS=core` offers 26 tools instead of 95, about 8,700 tokens instead of 28,100. The default still offers everything the connected OrcaSlicer can serve.
 

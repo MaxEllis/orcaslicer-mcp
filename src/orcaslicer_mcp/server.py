@@ -41,6 +41,8 @@ from . import verify_slice as _verify
 from . import retraction_load as _retraction
 from . import orientations as _orient
 from . import forecast as _forecast
+from . import builtin as _builtin
+from .builtin_client import BuiltinClient
 from . import past_failures as _past_failures
 from .printer import target as _ptarget
 from .printer import wait as _pwait
@@ -420,7 +422,28 @@ def _tool(*targs, **tkw):
 mcp.tool = _tool
 
 
+def _use_builtin() -> bool:
+    """OrcaSlicer 2.6's own MCP server is the backend: when ORCA_BACKEND=builtin asks for it, or when neither the
+    OrcaSlicer MCP build nor the plugin is found on this computer and that server is."""
+    if _builtin.enabled():
+        return True
+    try:
+        load_config()
+        return False
+    except (RuntimeError, ValueError):
+        try:
+            _builtin.find()
+            return True
+        except _builtin.BuiltinError:
+            return False
+
+
 def _client() -> OrcaClient:
+    if _use_builtin():
+        try:
+            return BuiltinClient()
+        except _builtin.BuiltinError as e:
+            raise ConfigError(str(e))
     try:
         return OrcaClient(load_config())
     except (RuntimeError, ValueError) as e:
@@ -659,6 +682,12 @@ async def get_status() -> dict:
         status["connected_to"] = "the OrcaSlicer MCP plugin on stock OrcaSlicer"
         status["note"] = ("Connected to the OrcaSlicer MCP plugin on stock OrcaSlicer, not the "
                           "OrcaSlicer MCP build: " + PLUGIN_LIMITS.split(". ", 1)[1])
+    elif status.get("backend") == "builtin":
+        status["connected_to"] = "OrcaSlicer's own built-in MCP server (stock OrcaSlicer 2.6)"
+        status["note"] = ("This connector adds analysis on top of it: settings with range checks, slicing, "
+                          "comparisons, the plate description, physics and placement checks, and print memory. "
+                          "Use OrcaSlicer's own MCP tools to load models, edit objects, plates, presets and "
+                          "projects.")
     else:
         status["connected_to"] = "the OrcaSlicer MCP build (OrcaSlicer with the Remote API built in)"
     _hide_internal_modified(status)
@@ -1386,6 +1415,18 @@ async def compare_slices(variants: list[dict], baseline: str | None = None,
     if baseline is not None and baseline not in names:
         return {"error": "unknown_baseline", "baseline": baseline, "names": names}
 
+    if _use_builtin():  # OrcaSlicer 2.6's own MCP server in place of the Remote API
+        try:
+            results, restore_error = await _builtin.compare_results(variants, detail, timeout)
+        except _builtin.BuiltinError as e:
+            return {"error": e.code or "builtin_refused", "detail": str(e)}
+        out = compute_comparison(results, baseline, detail)
+        out["restored"] = restore_error is None
+        if restore_error is not None:
+            out["restore_error"] = restore_error
+            out["headline"] = "The settings may not be back as they were. " + out["headline"]
+        return out
+
     try:
         async with _client() as c:
             if (refusal := await _plugin_refusal(c)) is not None:  # it cannot slice
@@ -1674,6 +1715,8 @@ def _m4_err(e: ApiError, milestone: str) -> dict:
     if isinstance(e, NotFound) and e.route_missing:
         if e.plugin:
             return _plugin_text(_CURRENT_TOOL.get())
+        if "built-in MCP server" in str(e):
+            return {"error": str(e)}
         return {"error": f"not available on this OrcaSlicer build (needs {milestone})"}
     return _err(e)
 
@@ -3596,6 +3639,14 @@ async def describe_plate() -> dict:
     before printing when it has any.
     """
     live = modified = None
+    if _use_builtin():  # OrcaSlicer 2.6's own MCP server in place of the Remote API
+        try:
+            got = await _builtin.plate_inputs()
+        except _builtin.BuiltinError as e:
+            return {"error": e.code or "builtin_refused", "detail": str(e)}
+        if "error" in got:
+            return got
+        return await _describe_gcode(got["data"], got["objects"], got["live"], got["modified"], _builtin.trim_variants)
     try:
         async with _client() as c:
             data = await c.get_gcode()
@@ -3613,10 +3664,15 @@ async def describe_plate() -> dict:
         return await _not_sliced()
     except ApiError as e:
         return _m4a_err(e)
+    return await _describe_gcode(data, objs, live, modified)
+
+
+async def _describe_gcode(data: bytes, objs: list, live, modified, fit_live=lambda live, sliced: live) -> dict:
     key = _gcode_cache_key(data)
     hit = _DESCRIBE_CACHE.get(key)
     if hit is not None:
-        return _with_settings_check({**hit, "cached": True}, _SLICED_CONFIG.get(key), live, modified)
+        sliced = _SLICED_CONFIG.get(key)
+        return _with_settings_check({**hit, "cached": True}, sliced, fit_live(live, sliced or {}), modified)
     text = data.decode("utf-8", errors="replace")
     try:
         t0 = time.perf_counter()
@@ -3630,7 +3686,7 @@ async def describe_plate() -> dict:
     _DESCRIBE_CACHE[key] = out
     _SLICED_CONFIG.clear()
     _SLICED_CONFIG[key] = dict(parsed.config)
-    return _with_settings_check({**out, "cached": False}, parsed.config, live, modified)
+    return _with_settings_check({**out, "cached": False}, parsed.config, fit_live(live, parsed.config), modified)
 
 
 _SLICED_CONFIG: dict[str, dict] = {}  # the settings each cached slice's G-code says it was sliced with

@@ -60,6 +60,7 @@ OrcaSlicer MCP panel, where the user can revert it.
   before printing.
 - `compare_slices` slices up to 8 variants of the current plate and restores the settings afterwards; relay
   its `headline` and table. It names a winner only when one option beats the others on every measure.
+  For "faster but just as strong", pass `goal` and `keep`, and relay what each variant `gives_up`.
 - `compare_orientations` (build) slices one part each way up and says which prints best, then puts it back. Use
   it when a part needs supports or the user asks how to place it. Relay its `headline` and table, and ask how
   the part is loaded: it does not measure strength, and layers split apart along `layers_stack_along`.

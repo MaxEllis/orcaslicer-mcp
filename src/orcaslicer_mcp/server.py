@@ -29,7 +29,7 @@ from . import placement
 from .knowledge_index import load_knowledge, search_knowledge
 from .physics_check import run_checks, CHECK_LAYERS
 from .breakdown import build_breakdown
-from .compare import compute_comparison
+from .compare import compute_comparison, quality
 from .guard import allow_override_warnings, is_sensitive
 from .stdio_compat import run_stdio
 from . import notes as _notes
@@ -1324,7 +1324,13 @@ async def _variant_error(c, e: ApiError) -> str:
 
 @mcp.tool()
 async def compare_slices(variants: list[dict], baseline: str | None = None,
-                         detail: bool = False, timeout: int = 300) -> dict:
+                         detail: bool = False, timeout: int = 300,
+                         goal: Annotated[Literal["fastest", "least_filament"] | None, Field(description=(
+                             "What the user is after. The best variant for it is then recommended, among those "
+                             "without a warning the others don't have."))] = None,
+                         keep: Annotated[list[Literal["strength", "surface", "bed_grip", "overhangs"]] | None, Field(
+                             description=("What must not get worse than the settings now, e.g. ['strength'] for 'faster "
+                                          "but just as strong'. Without a goal it looks for the fastest."))] = None) -> dict:
     """Slice under 2-8 named combinations of settings and compare time, filament and warnings with ready-made deltas and a verdict, putting the settings back after; compare_settings only sweeps one setting.
 
     Each variant is {"name": str, "changes": {setting: value}}; changes={} means the
@@ -1337,9 +1343,18 @@ async def compare_slices(variants: list[dict], baseline: str | None = None,
     All deltas and percentages are ALREADY computed against `baseline` (defaults to the
     changes={} variant, else the first) from the rounded minutes and grams the table shows -
     relay them as given rather than recomputing. `recommended` (starred in the table) is set
-    only when one variant is at least as good as every other on time, filament and warnings.
+    only when one variant is at least as good as every other on time, filament and warnings,
+    and gives up nothing another keeps.
     In a trade-off it is null and the headline reads "No clear winner: X is fastest, Y is
     lightest."; `tradeoff` names them, so leave the choice to the user.
+
+    `gives_up` lists what a variant pays for its time in settings that buy strength (walls,
+    infill, shells, temperature), surface, bed grip or overhangs: say so with the numbers. It reads
+    the settings, not the part, so it is a reason to be careful and not a strength test.
+
+    For "make it faster" and the like: pass `goal` and `keep`, with the current settings as a
+    changes={} variant. Then try a second round around the best one if there is more to gain.
+    get_slice_breakdown shows where the time goes, so which settings are worth trying.
 
     The trial writes and slices are not recorded in OrcaSlicer's MCP panel; one line such as
     "Compared 3 options · nothing kept" is added instead.
@@ -1373,12 +1388,19 @@ async def compare_slices(variants: list[dict], baseline: str | None = None,
             trial = _client_mod.TRIAL.set(True)
             try:
                 snapshot = await c.get_config(union) if union else {}
+                now = await c.get_config(None)
+                # OrcaSlicer holds flow to the filament's maximum, so asking for more only slows the trial, which its
+                # time already shows; heat for the flow matters when a variant moves the heat or that maximum.
+                failing = {k.name for k in run_checks(now) if k.status == "fail"} | {"flow_ceiling"}
+                if not {"nozzle_temperature", "filament_max_volumetric_speed"} & set(union):
+                    failing.add("temp_vs_flow")
                 try:
                     for v in variants:
                         changes = v.get("changes") or {}
                         r = {"name": v["name"], "changes": changes, "time_s": None,
                              "filament_g": None, "warnings": [], "valid": False,
                              "error": None, "roles": None}
+                        r["quality"], r["gives_up"] = quality(now, changes)
                         try:
                             if snapshot:
                                 await c.restore_config(snapshot)  # reset to baseline so variants don't stack
@@ -1398,7 +1420,10 @@ async def compare_slices(variants: list[dict], baseline: str | None = None,
                             status = await c.get_status()
                             r["time_s"] = stats.get("estimated_time_seconds")
                             r["filament_g"] = stats.get("filament_used_g")
-                            r["warnings"] = s.get("warnings") or []
+                            r["warnings"] = (s.get("warnings") or []) + [
+                                {"message": k.name, "text": k.detail, "severity": "warning"}
+                                for k in (run_checks({**now, **{a: str(b) for a, b in changes.items()}}) if changes else [])
+                                if k.status == "fail" and k.name not in failing]
                             r["valid"] = bool(status.get("slice_result_valid"))
                             if s.get("state") == "error" or r["time_s"] is None:
                                 r["error"] = r["error"] or (s.get("message") or "slice_failed")
@@ -1421,7 +1446,7 @@ async def compare_slices(variants: list[dict], baseline: str | None = None,
     except ApiError as e:
         return _err(e)
 
-    out = compute_comparison(results, baseline, detail)
+    out = compute_comparison(results, baseline, detail, goal, keep)
     out["restored"] = restore_error is None
     if restore_error is not None:
         out["restore_error"] = restore_error
@@ -2970,10 +2995,10 @@ def prompt_optimize_print_time(constraints: str = "") -> str:
         "feature roles actually dominate time.\n"
         "3. consult with 'print time optimization' plus the dominant roles; only propose "
         "levers the knowledge base or breakdown supports.\n"
-        "4. Apply candidate changes with set_config, then check_profile_physics — drop "
-        "anything blocked.\n"
-        "5. Re-slice and quantify: present 2-3 options as minutes and grams versus the "
-        "baseline, with the quality trade-off of each. Do not save presets unless I say so."
+        "4. compare_slices with the current settings and your candidates, goal='fastest' and keep set to "
+        "what I must not lose; ask me if I have not said. Try a second round around the best one.\n"
+        "5. Present 2-3 options as minutes and grams versus the baseline, with what each gives up. "
+        "Do not save presets unless I say so."
         + extra
     )
 

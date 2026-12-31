@@ -110,3 +110,19 @@ async def test_detail_includes_roles(monkeypatch):
     ], detail=True)
     assert all("roles" in v for v in out["variants"])
     assert out["variants"][0]["roles"] == [{"role": "inner_wall", "time_s": 100}]
+
+
+@respx.mock
+async def test_keep_reads_the_settings_now_and_a_new_failed_check_counts_as_a_warning(monkeypatch):
+    _env(monkeypatch)
+    _mock_slice_ok()
+    respx.get(f"{BASE}/api/v1/config").mock(return_value=httpx.Response(200, json={"config": {
+        "layer_height": "0.2", "nozzle_diameter": "0.4", "wall_loops": "3"}}))
+    respx.put(f"{BASE}/api/v1/config").mock(return_value=httpx.Response(200, json={"applied": [], "errors": {}}))
+    out = await srv.compare_slices([{"name": "current", "changes": {}}, {"name": "2 walls", "changes": {"wall_loops": 2}},
+                                    {"name": "too thick", "changes": {"layer_height": 0.39}}], keep=["strength"])
+    rows = {v["name"]: v for v in out["variants"]}
+    assert out["recommended"] == "current"
+    assert rows["2 walls"]["gives_up"] == [{"what": "strength", "key": "wall_loops", "change": "walls 3 to 2"}]
+    assert "layer_height_ratio" in [w["message"] for w in rows["too thick"]["warnings"]]
+    assert rows["current"]["warnings"] == []

@@ -33,8 +33,8 @@ What each list costs the model when an app sends all of it, measured with `scrip
 
 | List | Tools | Characters | Tokens, about |
 |---|---|---|---|
-| Build | 96 | 119,276 | 29,800 |
-| Build, `core` | 27 | 37,824 | 9,500 |
+| Build | 96 | 120,430 | 30,100 |
+| Build, `core` | 27 | 38,978 | 9,700 |
 | Build, read-only | 34 | 36,578 | 9,100 |
 | Plugin | 28 | 31,225 | 7,800 |
 | Plugin, `core` | 18 | 23,331 | 5,800 |
@@ -87,6 +87,10 @@ Here every option trades time against filament, so it recommends none: it names 
 > No clear winner: 0.6mm is fastest and lightest but has a warning, 0.5mm has no warnings.
 
 and, when the fastest option without warnings is neither the fastest nor the lightest, a last clause such as *"0.5mm is the fastest with no warnings."*
+
+### Faster, but just as strong
+
+Fewer walls always print faster and lighter, so time and grams alone would call a weaker part the winner. The Notes column therefore says what each variant gives up in strength, surface, bed grip or supported overhangs, such as *"gives up strength (walls 3 to 2)"*. Tell the assistant what matters and it passes a `goal` (`fastest` or `least_filament`) and what to `keep`. The table then stars the best variant that keeps those and adds no warning. This is read from the settings, not from the part: it is a reason to be careful, not a strength test.
 
 ## Which way up
 

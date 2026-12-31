@@ -99,7 +99,7 @@ def test_every_tool_is_honest_about_the_plugin(folder, plugin, monkeypatch, caps
 
     async def go():
         rows = {}
-        for tool in await server.mcp.list_tools():
+        for tool in await server._all_tools():
             args = ARGS.get(tool.name) or _fill(tool.input_schema)
             if tool.name in READS_THE_SLICE:  # earlier tools change settings: the user slices again first
                 slice_now(plugin, gcode)
@@ -133,3 +133,6 @@ def test_every_tool_is_honest_about_the_plugin(folder, plugin, monkeypatch, caps
             print(f"  {name}: {rows[name][:220]!r}")
     assert EXPECT_WORKS <= set(buckets["works"]), EXPECT_WORKS - set(buckets["works"])
     assert buckets["other"] == [], buckets["other"]
+    # The tools offered while the plugin is connected are exactly the ones it serves.
+    from orcaslicer_mcp.toolsets import PLUGIN_TOOLS
+    assert set(buckets["works"]) | PRINTER_TOOLS == PLUGIN_TOOLS

@@ -39,6 +39,8 @@
         "ORCA_DATADIR": "${user_config.datadir}",
         "PRINT_OUTCOMES_DIR": "${user_config.print_outcomes_dir}",
         "ORCA_MCP_ALLOW_KEYS": "${user_config.allow_keys}",
+        "ORCA_MCP_TOOLS": "${user_config.tools}",
+        "ORCA_MCP_READ_ONLY": "${user_config.read_only}",
         "ORCA_PRINTER_URL": "${user_config.printer_url}",
         "ORCA_PRINTER_API_KEY": "${user_config.printer_api_key}",
         "ORCA_PRINTER_ID": "${user_config.printer_id}"
@@ -75,6 +77,19 @@
       "type": "string",
       "title": "Allow sensitive config keys",
       "description": "Advanced, usually left blank. To let the assistant change scripts, custom G-code and printer connection settings, tick Allow script, G-code and connection edits in the OrcaSlicer MCP build's Preferences, Remote API; that box is enough on its own. This field lists keys this connector lets through without checking that box, for older builds or special setups: comma separated, wildcards such as *_gcode work (post_process, *_gcode, print_host, printhost_*, host_type, printer_agent, printer_model, printer_technology, filename_format). OrcaSlicer still applies its own box.",
+      "required": false
+    },
+    "tools": {
+      "type": "string",
+      "title": "Tool list",
+      "description": "Leave empty to offer every tool the connected OrcaSlicer can serve. core offers a short list, for apps that slow down or complain with many tools. all offers every tool, also those the plugin can't run.",
+      "required": false
+    },
+    "read_only": {
+      "type": "boolean",
+      "title": "Read-only",
+      "description": "Only let the assistant look: it can't change settings, models, presets or files, and it can't slice.",
+      "default": false,
       "required": false
     },
     "printer_url": {

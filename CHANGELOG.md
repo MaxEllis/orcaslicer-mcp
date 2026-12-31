@@ -9,6 +9,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 - `compare_orientations` finds which way up a part prints best. It slices the part on each of its six sides and as OrcaSlicer's auto-orient would lay it, with automatic supports on, and compares support, time, filament and problems such as patches that would start in mid-air. Then it puts the part and your settings back. Needs the OrcaSlicer MCP build.
+- `ORCA_MCP_READ_ONLY=1` switches off every tool that changes something or slices.
+- `ORCA_MCP_TOOLS=core` offers 27 tools instead of 96, about 9,500 tokens instead of 29,800. The default still offers everything the connected OrcaSlicer can serve.
+
+### Changed
+- With the OrcaSlicer MCP plugin connected, the assistant is offered only the 28 tools the plugin serves. `ORCA_MCP_TOOLS=all` lists the rest again.
 
 ### Fixed
 - `transform_object`: a flat part turned onto its edge stayed half under the bed, so its lower half was missing from the print. It now stands on the bed. The same went for a part scaled up.

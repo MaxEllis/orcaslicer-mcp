@@ -283,7 +283,7 @@
     },
     {
       "name": "remember",
-      "description": "Save a short note for future sessions (about a printer, the user or a project); consult finds it again."
+      "description": "Save a short note for future sessions (about a printer, the user or a project), or the user's verdict on a print; consult finds a note again."
     },
     {
       "name": "describe_setting",

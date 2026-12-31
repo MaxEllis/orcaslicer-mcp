@@ -6,6 +6,7 @@ import asyncio
 import datetime
 import sqlite3
 import statistics
+from contextlib import closing
 
 from .. import outcomes as _outcomes
 from ..outcomes import _num
@@ -62,6 +63,7 @@ def shape_job(job: dict, reason: str | None, row: dict | None) -> dict:
         "print_duration_s": None if actual is None else int(round(actual)),
         "filament_used_mm": None if used is None else int(round(used)),
         "failure_reason": row.get("failure_reason") or reason,  # the stored one, so the reply matches the row
+        "verdict": row.get("human_verdict"),
         "estimate": {"time_s": None if est_time is None else int(round(est_time)), "filament_g": est_fil,
                      "source": source},
         "vs_estimate_pct": vs_pct,
@@ -89,7 +91,18 @@ def estimate_summary(jobs: list[dict]) -> str | None:
     return f"{subject} ran {abs(pct)}% {'longer' if pct > 0 else 'shorter'} than estimated (median)."
 
 
-def _sync_to_store(jobs: list[dict], reasons: list[str | None], printer_id: str):
+async def _verdicts(client) -> dict:
+    """{job id: verdict} as klipper-mcp keeps them in Moonraker's database (its record_verdict).
+    The outcome store is one machine's file, so a verdict given on another machine reaches
+    this one through the printer. Optional: any problem only means no verdicts."""
+    try:
+        value = ((await client.database_item("klipper_mcp", "verdicts")) or {}).get("value")
+    except Exception:  # noqa: BLE001
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _sync_to_store(jobs: list[dict], reasons: list[str | None], printer_id: str, verdicts: dict):
     """Write each job into the outcome store, oldest first, and read its row back. Runs on a worker
     thread (sqlite blocks). `jobs` is Moonraker's newest-first list: walking it from the end is the
     order the live recorder saw the jobs finish, so when a file was printed twice against one saved
@@ -99,7 +112,12 @@ def _sync_to_store(jobs: list[dict], reasons: list[str | None], printer_id: str)
     synced, store_error = 0, None
     for i in reversed(range(len(jobs))):
         try:
-            rows[i] = _outcomes.get(_outcomes.record_outcome(jobs[i], printer_id, failure_reason=reasons[i]))
+            row_id = _outcomes.record_outcome(jobs[i], printer_id, failure_reason=reasons[i])
+            verdict = verdicts.get(str(jobs[i].get("job_id")))
+            if isinstance(verdict, str) and verdict.strip():
+                with closing(_outcomes.connect()) as conn:
+                    conn.execute("UPDATE prints SET human_verdict=? WHERE id=?", (verdict.strip(), row_id))
+            rows[i] = _outcomes.get(row_id)
             synced += 1
         except (sqlite3.Error, OSError) as e:
             store_error = str(e)
@@ -122,7 +140,8 @@ async def print_history(target, client, limit: int, printer_id: str) -> dict:
         console = []
     finished = [j for j in jobs if j.get("status") in FINISHED]
     reasons = [failure_reason(j, console) for j in finished]
-    rows, synced, store_error = await asyncio.to_thread(_sync_to_store, finished, reasons, printer_id)
+    rows, synced, store_error = await asyncio.to_thread(_sync_to_store, finished, reasons, printer_id,
+                                                        await _verdicts(client))
     shaped = [shape_job(j, r, row) for j, r, row in zip(finished, reasons, rows)]
     out = {"printer": target.public(), "jobs": shaped, "summary": estimate_summary(shaped),
            "synced_to_store": synced, "store": str(_outcomes.db_path())}

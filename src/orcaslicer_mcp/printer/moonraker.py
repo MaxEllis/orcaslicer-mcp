@@ -84,5 +84,8 @@ class MoonrakerClient(ReadClient):
         return await self._field("/server/history/list", "jobs", list, {"limit": limit, "order": "desc"},
                                  hints={404: HISTORY_DISABLED_HINT})
 
+    async def database_item(self, namespace: str, key: str) -> dict | None:
+        return await self._result("/server/database/item", {"namespace": namespace, "key": key}, none_on=(404,))
+
     async def file_metadata(self, filename: str) -> dict | None:
         return await self._result("/server/files/metadata", {"filename": filename}, none_on=(404,))

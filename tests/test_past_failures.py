@@ -93,3 +93,34 @@ async def test_a_plate_that_never_failed_gets_no_warning_and_no_config_read(stor
     config = _slice_routes()
     out = await srv.get_slice_status()
     assert "past_failures" not in out and not config.called
+
+
+async def test_remember_puts_a_verdict_on_the_last_finished_print(store):
+    _print(1)
+    _print(2)
+    outcomes.record_slice("later-unprinted.gcode", "chest", H, THEN, sliced_at=9e9)
+    out = await srv.remember("warped at the corners", "print")   # no printer to ask: the store as it is
+    assert out == {"verdict": "warped at the corners", "print": {
+        "file": "p2.gcode", "model_name": "chest", "result": "success", "printed": True}}
+    out = await srv.remember("clean", "print: p1.gcode")
+    assert out["print"]["file"] == "p1.gcode" and out["verdict"] == "clean"
+    failed, total = past_failures.find(OBJS)
+    assert [r["gcode_filename"] for r in failed] == ["p2.gcode"] and total == 2
+
+
+async def test_a_verdict_on_a_saved_slice_counts_without_a_printer_report(store):
+    # a printer whose history can't be read: the slice save_gcode recorded is all there is
+    outcomes.record_slice("bambu.gcode", "chest", H, THEN, sliced_at=1_800_000_000.0)
+    assert past_failures.find(OBJS) == ([], 0)
+    out = await srv.remember("came off the bed", "print")
+    assert out["print"] == {"file": "bambu.gcode", "model_name": "chest", "result": None, "printed": False}
+    failed, total = past_failures.find(OBJS)
+    assert total == 1 and "you marked it 'came off the bed'" in past_failures.describe(failed, total, NOW)["summary"]
+
+
+async def test_remember_says_so_when_there_is_no_print_to_mark(store, tmp_path, monkeypatch):
+    assert (await srv.remember("clean", "print"))["error"] == "no_recorded_print"
+    _print(1)
+    assert (await srv.remember("clean", "print:other.gcode"))["error"] == "no_recorded_print"
+    monkeypatch.setenv("ORCA_MCP_NOTES_DIR", str(tmp_path / "notes"))
+    assert "saved" in await srv.remember("prints well at 215", "machine:X2/PLA")   # notes are untouched

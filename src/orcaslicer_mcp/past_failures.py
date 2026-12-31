@@ -33,7 +33,9 @@ def find(objects: list[dict]) -> tuple[list, int]:
         return [], 0
     with closing(outcomes.connect()) as conn:
         rows = conn.execute(
-            "SELECT * FROM prints WHERE geometry_hash = ? AND printed_at IS NOT NULL ORDER BY printed_at DESC",
+            # a slice the user gave a verdict counts as printed: not every printer reports its jobs
+            "SELECT *, COALESCE(printed_at, sliced_at) AS at FROM prints WHERE geometry_hash = ?"
+            " AND (printed_at IS NOT NULL OR human_verdict IS NOT NULL) ORDER BY at DESC",
             (outcomes.geometry_hash_for(objects),)).fetchall()
     return [r for r in rows if _went_wrong(r)], len(rows)
 
@@ -62,7 +64,7 @@ def describe(failed: list, total: int, current: dict) -> dict:
     """The `past_failures` block of a slice reply. `current` is the full config the plate has now."""
     prints = []
     for r in failed[:SHOWN]:
-        day = datetime.datetime.fromtimestamp(r["printed_at"])
+        day = datetime.datetime.fromtimestamp(r["at"])
         changes = _changes(r, current)
         entry = {"printed": f"{day.day} {day:%b %Y}", "file": r["gcode_filename"], "result": r["result"],
                  "verdict": r["human_verdict"], "failure_reason": r["failure_reason"]}

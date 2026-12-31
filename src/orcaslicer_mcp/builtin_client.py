@@ -3,8 +3,9 @@
 BuiltinClient is an OrcaClient whose requests go to the built-in server's tools (builtin.py) in place of HTTP
 routes, so a tool written for the OrcaSlicer MCP build runs on stock OrcaSlicer 2.6 unchanged, with the same range
 checks and the same lock on script, G-code and connection settings. It answers the routes the judgement tools
-need: status, settings, slicing, slice results and G-code, plus loading, placing and deleting models, plates and
-presets. Any other route is "not available here": OrcaSlicer's own server already has tools for those.
+need: status, settings, slicing, slice results and G-code, plus loading, placing and deleting models, plates,
+presets, filament slots, per-object settings and saving or starting a project. Opening a project is left out: the
+Remote API refuses one that brings its own scripts or G-code, and nothing here can check that first. Any other route is "not available here": OrcaSlicer's own server already has tools for those.
 """
 from __future__ import annotations
 
@@ -68,7 +69,7 @@ class BuiltinClient(OrcaClient):
                 "presets": {"printer": presets.get("printer"), "print": presets.get("process"),
                             "filament": presets.get("filaments") or []},
                 "modified": {_API_TYPE[t]: sorted(await self._b.edits(t)) for t in TYPES},
-                "capabilities": ["preset_slot", "plate_name"]}
+                "capabilities": ["preset_slot", "plate_name", "filament_add"]}
 
     async def _plate(self) -> dict:
         return next((p for p in (await self._b.call("plate_list")).get("items") or [] if p.get("current")), {})
@@ -234,6 +235,56 @@ class BuiltinClient(OrcaClient):
         # Arrange and orient wait for their job here, so there is nothing left to poll for.
         return {"idle": not (await self._b.call("app_state")).get("slicing")}
 
+    async def _object_config(self, changes, obj_id) -> dict:
+        r = await self._b.call("settings_set", {"target": "object", "object_id": obj_id, "values": changes})
+        return {"applied": sorted(r.get("applied") or changes), "errors": {}}
+
+    # --- project and filament slots ---------------------------------------------------------
+
+    async def _project(self, _body) -> dict:
+        app = await self._b.call("app_state")
+        project = app.get("project") or {}
+        return {"name": project.get("name"), "path": project.get("path") or "", "saved": bool(project.get("path")),
+                "dirty": bool(project.get("dirty")), "objects": app.get("objects"),
+                "plates": len((await self._b.call("plate_list")).get("items") or []),
+                "modified": [_API_TYPE[t] for t in TYPES if await self._b.edits(t)]}
+
+    async def _save_project(self, body) -> dict:
+        path = (body or {}).get("path")
+        if not path and not (await self._project(None))["saved"]:
+            raise Validation("path_required: this project has no file yet, so give the path to save it to")
+        r = await self._b.call("project_save", {"path": path, "overwrite": bool(body.get("overwrite"))} if path else {},
+                               wait_s=130)
+        return {"saved": True, "path": r.get("path") or (await self._project(None))["path"], "bytes": r.get("bytes")}
+
+    async def _new_project(self, body) -> dict:
+        how = (body or {}).get("if_unsaved", "fail")
+        if how == "save":
+            await self._save_project({})
+        elif how == "fail" and (await self._project(None))["dirty"]:
+            raise error_from_status(409, {"error": "unsaved_changes"})
+        r = await self._b.call("project_new", {"silent": True, "discard_changes": how == "discard"})
+        return {"created": True, "objects": r.get("objects"), "plates": r.get("plates"),
+                "kept_changes": r.get("modified") or {}}
+
+    async def _add_filament(self, body) -> dict:
+        if set(body or {}) - {"preset", "colour"}:
+            raise NotFound("not available on OrcaSlicer's built-in MCP server through this connector",
+                           route_missing=True)
+        slot = (await self._b.call("filament_add")).get("filament_slot")
+        if body.get("preset"):
+            await self._b.call("preset_select", {"type": "filament", "name": body["preset"], "filament_slot": slot})
+        if body.get("colour"):
+            await self._b.call("filament_set_colour", {"filament_slot": slot, "colour": body["colour"]})
+        return {"added": True, "filament": slot, **(await self._filaments(None))}
+
+    async def _delete_filament(self, body, slot) -> dict:
+        args = {"filament_slot": slot}
+        if (body or {}).get("replace_with"):
+            args["merge_into"] = body["replace_with"]
+        await self._b.call("filament_delete", args)
+        return {"removed": True, "filament": slot, **(await self._filaments(None))}
+
     # --- plates ---------------------------------------------------------------------------
 
     async def _plates(self, _body) -> dict:
@@ -355,6 +406,12 @@ _ROUTES = {
     ("POST", "/preset/save"): BuiltinClient._save_preset,
     ("DELETE", "/preset"): BuiltinClient._delete_preset,
     ("GET", "/filaments"): BuiltinClient._filaments,
+    ("POST", "/filaments"): BuiltinClient._add_filament,
+    ("DELETE", r"/filaments/(\d+)"): BuiltinClient._delete_filament,
+    ("PUT", r"/objects/(\d+)/config"): BuiltinClient._object_config,
+    ("GET", "/project"): BuiltinClient._project,
+    ("POST", "/project/save"): BuiltinClient._save_project,
+    ("POST", "/project/new"): BuiltinClient._new_project,
 }
 
 

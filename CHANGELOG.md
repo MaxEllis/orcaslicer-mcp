@@ -14,6 +14,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ### Changed
 - With the OrcaSlicer MCP plugin connected, the assistant is offered only the 28 tools the plugin serves. `ORCA_MCP_TOOLS=all` lists the rest again.
 
+### Fixed
+- `get_preset_config` on the selected preset gives the saved values, not your unsaved edits, and `set_config` with `null` now undoes the edit. Before, it said "reverted" and kept it. Needs the next OrcaSlicer MCP build or plugin release.
+
 ## [0.1.33] - 2026-12-22
 `assign_filament` needs the OrcaSlicer MCP build v2.5.4-mcp.26 or later.
 

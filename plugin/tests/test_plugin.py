@@ -157,6 +157,13 @@ def test_preset_config_redacts_credentials(plugin):
     assert call(plugin, "POST", "/api/v1/preset/config", {"type": "bogus", "name": "x"})[0] == 400
 
 
+def test_preset_config_is_the_saved_one_while_there_are_unsaved_edits(plugin):
+    ask = {"type": "print", "name": "0.20mm Standard @Fake"}
+    saved = call(plugin, "POST", "/api/v1/preset/config", ask)[1]["config"]["layer_height"]
+    assert call(plugin, "PUT", "/api/v1/config", {"layer_height": 0.12})[0] == 200
+    assert call(plugin, "POST", "/api/v1/preset/config", ask)[1]["config"]["layer_height"] == saved
+
+
 def test_select_preset(plugin):
     status, body = call(plugin, "PUT", "/api/v1/preset", {"type": "print", "name": "My Fast"})
     assert status == 200 and body["selected"] == "My Fast"
